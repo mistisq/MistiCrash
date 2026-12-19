@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { Heightfield } from 'cannon-es'
 import { createAircraft } from './physics/aircraftBody'
 import { createWorld } from './physics/world'
 import { terrain, heights, spacing } from './scene/terrain'
@@ -34,22 +35,24 @@ function start() {
     camera.aspect = innerWidth/innerHeight
     camera.updateProjectionMatrix()
     renderer.setPixelRatio(Math.min(devicePixelRatio,2))
-    renderer.setSize(innerWidth,innerHeight)
+    renderer.setSize(innerWidth,innerHeight,false)
   }
   resize()
   window.addEventListener('resize',resize)
 
   const world = createWorld(heights,spacing)
+  const ground = world.bodies.find(body => body.shapes[0] instanceof Heightfield)!
+  const surface = ground.shapes[0] as Heightfield
   const meshes = planeMesh(scene)
-  const sparks = particles(scene)
-  let aircraft = createAircraft(world,sparks.burst)
+  const effects = particles(scene)
+  let aircraft = createAircraft(world,effects.burst)
   let heading = 0
   const hud = flightHud(()=>{
     aircraft.dispose()
-    aircraft = createAircraft(world,sparks.burst)
-    sparks.update(3)
+    aircraft = createAircraft(world,effects.burst)
+    effects.clear()
     heading = 0
-  })
+  }, () => aircraft)
 
   const offset = new T.Vector3()
   const up = new T.Vector3(0,1,0)
@@ -63,9 +66,10 @@ function start() {
       const controls = hud.controls()
       while (remaining >= dt) {
         aircraft.step(controls,dt)
+        effects.emit(aircraft,world)
         remaining -= dt
       }
-      sparks.update(elapsed)
+      effects.update(elapsed)
     }
     for (const part of parts) {
       meshes[part].position.copy(aircraft.bodies[part].position)
@@ -84,7 +88,8 @@ function start() {
     camera.position.copy(position).add(offset)
     camera.lookAt(position.x,position.y+3,position.z)
     sky.position.copy(camera.position)
-    hud.update(aircraft.bodies.fuselage.velocity.length(),position.y,aircraft.broken,aircraft.crashed)
+    const local = ground.pointToLocalFrame(aircraft.bodies.fuselage.position)
+    hud.update(local.z - surface.getHeightAt(local.x,local.y,true))
     renderer.render(scene,camera)
   })
 }
