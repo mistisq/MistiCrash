@@ -1,0 +1,33 @@
+* { box-sizing:border-box }
+body { margin:0; background:#132337; color:white; font:15px system-ui,sans-serif }
+canvas { display:block }
+main { position:fixed; inset:0; padding:clamp(14px,3vw,42px); pointer-events:none }
+header,footer,section,strong,aside { display:flex; align-items:center }
+header,footer { justify-content:space-between }
+strong { font-size:clamp(20px,2vw,32px); letter-spacing:-.06em; font-style:italic; text-shadow:0 2px 12px #1246 }
+strong span,svg { color:#ff6229 }
+svg { margin-right:9px; transform:rotate(35deg) }
+button,section,aside,nav { background:#0b1c2ce0; border:1px solid #ffffff38; border-radius:12px; box-shadow:0 5px 18px #10253922 }
+button { color:white; font:600 14px system-ui; padding:12px 17px; pointer-events:auto; cursor:pointer }
+button:hover { filter:brightness(1.2) }
+#pause { background:#ff642b; color:#171e29; margin-right:4px }
+aside,label { text-transform:uppercase; font:bold 12px monospace; letter-spacing:.09em; color:#c5d5e0 }
+aside { margin-top:14px; padding:10px 14px; width:fit-content }
+i { width:8px; height:8px; background:#65eacc; border-radius:50%; margin-right:10px }
+footer { position:absolute; inset:auto clamp(14px,3vw,42px) clamp(14px,3vw,42px); gap:14px; flex-wrap:wrap }
+section { padding:16px 0 }
+label { padding:0 21px }
+label+label { border-left:1px solid #ffffff40 }
+output { display:block; color:white; font:bold 23px system-ui; margin-top:3px; letter-spacing:0; text-transform:none }
+label:last-child output { color:#65eacc }
+nav { padding:16px; font-size:13px }
+kbd { font:bold 14px monospace; padding:4px 7px; background:#ffffff20; border-radius:5px; margin:0 4px 0 10px }
+kbd:first-child { margin-left:0 }
+@media(max-width:560px){
+  button,label { padding:9px }
+  output { font-size:18px }
+  nav,kbd,label { font-size:10px }
+  nav,section { padding:7px }
+  kbd { margin:0; padding:3px }
+  svg { display:none }
+}
