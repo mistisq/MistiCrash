@@ -1,5 +1,5 @@
-import { Body, Box, LockConstraint, Vec3, type ContactEquation, type World } from 'cannon-es'
-import { parts, type Controls, type Failure, type Part, type Vector } from '../types'
+import { Body, Box, Material, Sphere, LockConstraint, Vec3, type ContactEquation, type World } from 'cannon-es'
+import { axleY, gearMounts, wheelRadius, parts, type Controls, type Failure, type Part, type Vector } from '../types'
 
 type Section = { offset: Vector; size: Vector; mass: number; parent?: Part }
 const sections: Record<Part, Section> = {
@@ -11,14 +11,29 @@ const sections: Record<Part, Section> = {
   rightEngine: { offset: [7,-1.8,-2], size: [2.5,2.5,4], mass: 3, parent: 'rightWing' },
 }
 
-export function createAircraft(world: World, burst: (point: Vec3) => void) {
+export function createAircraft(world: World, burst: (body: Body) => void) {
   const bodies = {} as Record<Part, Body>
   const joints = new Map<Part, LockConstraint>()
   const impacts = new Set<Part>()
   const active = new Set<Failure>()
   let thrust = .4
-  let fireTime = 0
+  let fireTime = 0, charges = 2, discharge = 0
+  let fuel = 100, dumping = false, tankDamage = false
+  let flapTarget = 0, flaps = 0, airbrake = false, spoilers = 0
+  let hydraulic = 1, autoLevel = false, wheelContact = 0
+  const fuelMass = 8
+  const fullMass = parts.reduce((total,part)=>total+sections[part].mass,0)
   let crashed = false
+  let gear = 0, gearTarget = 0, gearBroken = false, snapPending = false
+  const wheels = gearMounts.map(()=>{
+    const shape = new Sphere(wheelRadius)
+    shape.material = new Material({friction:.015})
+    return shape
+  })
+  const looseGear: Body[] = []
+  let gForce = 1
+  const acceleration = new Vec3()
+  const upAxis = new Vec3(0,1,0)
 
   for (const part of parts) {
     const { offset, size, mass, parent } = sections[part]
@@ -39,8 +54,46 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
     body.addEventListener('collide', ({ contact }: { contact: ContactEquation }) => {
       if (!connected(part)) return
       const impact = Math.abs(contact.getImpactVelocityAlongNormal())
+      if (part === 'fuselage' && wheels.some(w=>contact.si===w || contact.sj===w)) {
+        if (impact > 5) {
+          snapPending = true
+          impacts.add(part)
+        }
+        return
+      }
       if (impact > 6 || (body.velocity.length() > 35 && impact > 1)) impacts.add(part)
     })
+  }
+
+  function toggleGear() {
+    if (!gearBroken && !crashed) gearTarget = 1-gearTarget
+  }
+
+  function moveGear(dt:number) {
+    if (gearBroken || gear === gearTarget) return
+    const core = bodies.fuselage
+    if (gear === 1) for (const wheel of wheels) core.removeShape(wheel)
+    gear = Math.max(0,Math.min(1,gear + (gearTarget ? dt : -dt)/1.4))
+    if (gear === 1) gearMounts.forEach(([x,,z],i)=>{
+      core.addShape(wheels[i],new Vec3(x,axleY,z))
+    })
+  }
+
+  function snapGear() {
+    if (gearBroken) return
+    gearBroken = true
+    const core = bodies.fuselage
+    if (gear === 1) for (const wheel of wheels) core.removeShape(wheel)
+    if (gear > 0) for (const [x,,z] of gearMounts) {
+      const wheel = new Body({
+        mass:.6, shape:new Sphere(wheelRadius), collisionFilterGroup:2, collisionFilterMask:1,
+        position:core.pointToWorldFrame(new Vec3(x,axleY,z)), quaternion:core.quaternion,
+        velocity:core.velocity.vadd(new Vec3(x,-3,0)),angularVelocity:new Vec3(6,x,3),
+      })
+      looseGear.push(wheel)
+      world.addBody(wheel)
+    }
+    gearTarget = gear = 0
   }
 
   // An engine can still be bolted to a wing that has left the aircraft.
@@ -54,6 +107,10 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
     if (!joint) return
     world.removeConstraint(joint)
     joints.delete(part)
+    if (part === 'leftWing' || part === 'rightWing' || part === 'tail') {
+      active.add('Hydraulic Failure')
+      autoLevel = false
+    }
     const body = bodies[part]
     if (crashed) {
       body.angularVelocity.set(1, Math.sign(body.position.x - bodies.fuselage.position.x), 2)
@@ -68,16 +125,19 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
       body.angularVelocity.set(.6, side * .25, -side)
       body.linearDamping = .12
     }
-    burst(body.position)
+    burst(body)
   }
 
   function canTrigger(failure: Failure) {
     if (crashed || active.has(failure)) return false
     switch (failure) {
-      case 'Engine Fire': return connected('rightEngine')
+      case 'Engine Fire': return fuel > 0 && connected('rightEngine')
       case 'Bird Strike': return connected('leftEngine')
-      case 'Detach Left Wing': return connected('leftWing')
-      case 'Detach Tail': return connected('tail')
+      case 'Left Wing Snap': return connected('leftWing')
+      case 'Tail Snap': return connected('tail')
+      case 'Gear Failure': return !gearBroken
+      case 'Fuel Explosion': return fuel > 0
+      case 'Hydraulic Failure':
       case 'Nose Dive': return true
     }
   }
@@ -86,15 +146,75 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
     if (!canTrigger(failure)) return
     active.add(failure)
     switch (failure) {
-      case 'Engine Fire': burst(bodies.rightEngine.position); break
+      case 'Engine Fire': burst(bodies.rightEngine); break
+      case 'Gear Failure': snapGear(); break
+      case 'Nose Dive': autoLevel = false; break
+      case 'Fuel Explosion':
+        fuel = 0
+        crashed = true
+        burst(bodies.fuselage)
+        snapGear()
+        for (const child of joints.keys()) detach(child)
+        break
       case 'Bird Strike': detach('leftEngine'); break
-      case 'Detach Left Wing': detach('leftWing'); break
-      case 'Detach Tail': detach('tail'); break
+      case 'Left Wing Snap': detach('leftWing'); break
+      case 'Tail Snap': detach('tail'); break
     }
   }
 
+  function extinguish() {
+    if (crashed || !charges || !active.delete('Engine Fire')) return
+    charges--
+    discharge = .85
+    fireTime = 0
+  }
+
+  function canLevel() {
+    return !crashed && !active.has('Nose Dive') && connected('tail') &&
+      connected('leftWing') && connected('rightWing')
+  }
+
+  function updateSystems(dt:number) {
+    discharge = Math.max(0,discharge-dt)
+    if (active.has('Engine Fire')) {
+      fireTime += dt
+      if (fireTime >= 3) tankDamage = true
+      if (fireTime >= 6) active.add('Hydraulic Failure')
+    }
+    if (active.has('Hydraulic Failure')) hydraulic = Math.max(.17,hydraulic-dt*.55)
+    const travel = hydraulic*dt
+    flaps += Math.max(-18*travel,Math.min(18*travel,flapTarget-flaps))
+    spoilers += Math.max(-2.5*travel,Math.min(2.5*travel,Number(airbrake)-spoilers))
+
+    // Fuel is part of the loaded fuselage mass. Update inertia in small increments.
+    const leaks = Number(!connected('leftWing')) + Number(tankDamage || !connected('rightWing'))
+    const burn = thrust*.32 + leaks*1.8 + (dumping ? 4 : 0)
+    fuel = Math.max(0,fuel-burn*dt)
+    if (!fuel) {
+      dumping = false
+      thrust = 0
+      active.delete('Engine Fire')
+    }
+    const core = bodies.fuselage
+    const mass = sections.fuselage.mass - fuelMass*(1-fuel/100)
+    if (Math.abs(core.mass-mass) >= .01 || (!fuel && core.mass !== mass)) {
+      core.mass = mass
+      core.updateMassProperties()
+    }
+  }
+
+  function wingLoading() {
+    return 1 - fuelMass*(1-fuel/100)/fullMass
+  }
+
+  function liftFactor() {
+    return (1 + .6*flaps/30)*(1-.58*spoilers)/wingLoading()
+  }
+
   function fly(input: Controls, dt: number) {
+    if (input.pitch || input.roll) autoLevel = false
     thrust = Math.max(0, Math.min(1, thrust + input.throttle * .22 * dt))
+    updateSystems(dt)
     const core = bodies.fuselage
     const q = core.quaternion
     const forward = q.vmult(new Vec3(0, 0, -1))
@@ -106,26 +226,38 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
     const rightWing = Number(connected('rightWing'))
     const area = (left + rightWing) / 2
     const tail = connected('tail')
-    if (active.has('Engine Fire')) fireTime += dt
     const port = Number(connected('leftEngine'))
     const starboard = Math.max(0, 1 - fireTime / 2) * Number(connected('rightEngine'))
     const asymmetry = (starboard - port) * (.3 + thrust)
 
-    // Trim at cruise. Limit lift at low airspeed and with reduced wing area.
-    const lift = area * Math.max(-8, Math.min(22 * pressure, 9.81 - 2 * core.velocity.dot(up)))
-    const targetSpeed = 28 + 50 * thrust * (port + starboard)
+    // Trim against vertical airflow, with a pressure-limited lift ceiling.
+    const braking = gear === 1 && wheelContact > 0 && airbrake
+    const flap = flaps/30
+    const trim = 9.81 + 1.4*flap - 2*core.velocity.dot(up)
+    const lift = area*Math.max(-8,Math.min(22*pressure*liftFactor(),
+      trim*(1-spoilers*(braking ? .94 : .55))))
+    const targetSpeed = 28 + 50*thrust*(port+starboard)
+    const drag = pressure*(2.6*flap + 12*spoilers)
+    let drive = fuel ? (targetSpeed-airspeed)*.55 : -2.6*pressure
+    drive = (drive-drag)/wingLoading()
+    if (braking) {
+      // Weight on wheels enables braking. Fade reverse thrust below taxi speeds.
+      const reverse = fuel ? 1.65*(port+starboard)*Math.min(1,airspeed/20) : 0
+      drive = -Math.min(airspeed/dt,4.8+reverse+drag*.25)
+    }
     const acceleration = up.scale(lift)
     acceleration.addScaledVector(-core.velocity.dot(right) * (tail ? 2 : .4), right, acceleration)
-    acceleration.addScaledVector((targetSpeed - airspeed) * .55, forward, acceleration)
+    acceleration.addScaledVector(drive,forward,acceleration)
 
-    // Roll toward the missing wing. Loss of the stabilizer reduces pitch authority.
-    const pitch = active.has('Nose Dive') ? -.95 - forward.y * 1.05 :
-      tail ? input.pitch * .58 - forward.y * .55 : input.pitch * .12 - .36 - forward.y * .48
-    const roll = (rightWing - left) * Math.min(1.6, pressure) * 1.55 + asymmetry * .32
-      - area * (input.roll * 1.15 + right.y * .95)
-    const rotation = q.vmult(new Vec3(pitch, asymmetry * .22, roll))
-    rotation.y += right.y * .55 * area
-    core.angularVelocity.lerp(rotation, 1 - Math.exp(-5 * dt), rotation)
+    const pitchCommand = autoLevel ? -1.65*Math.asin(Math.max(-1,Math.min(1,forward.y))) :
+      tail ? input.pitch*.58-forward.y*.55 : input.pitch*.12-forward.y*.48
+    const pitch = active.has('Nose Dive') ? -.95-forward.y*1.05 :
+      hydraulic*pitchCommand - (tail ? 0 : .36)
+    const bank = autoLevel ? 1.85*Math.atan2(right.y,up.y) : input.roll*1.15+right.y*.95
+    const roll = (rightWing-left)*Math.min(1.6,pressure)*1.55 + asymmetry*.32 - area*bank*hydraulic
+    const rotation = q.vmult(new Vec3(pitch, asymmetry*.22, roll))
+    rotation.y += right.y*.55*area
+    core.angularVelocity.lerp(rotation,1-Math.exp(-5*hydraulic*dt),rotation)
     for (const part of parts) {
       if (!connected(part)) continue
       const body = bodies[part]
@@ -135,11 +267,30 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
   }
 
   function step(input: Controls, dt: number) {
+    const core = bodies.fuselage
+    moveGear(dt)
     if (!crashed) fly(input, dt)
+    acceleration.copy(core.velocity)
     world.step(dt)
+    // A short grace period bridges intermittent rolling contacts between steps.
+    wheelContact = Math.max(0,wheelContact-dt)
+    if (gear === 1 && world.contacts.some(c=>wheels.some(w=>c.si===w || c.sj===w))) {
+      wheelContact = .12
+    }
+    // Specific force along the aircraft's vertical axis, including gravity compensation.
+    core.velocity.vsub(acceleration,acceleration)
+    acceleration.scale(1/dt,acceleration)
+    acceleration.vsub(world.gravity,acceleration)
+    const load = acceleration.dot(core.quaternion.vmult(upAxis))/9.81
+    gForce += (load-gForce)*(1-Math.exp(-12*dt))
+    if (snapPending) {
+      snapGear()
+      snapPending = false
+    }
     for (const part of impacts) {
-      if (!crashed) burst(bodies[part].position)
+      if (!crashed) burst(bodies.fuselage)
       crashed = true
+      if (gear > 0) snapGear()
       if (part === 'fuselage') {
         for (const child of joints.keys()) detach(child)
       } else detach(part)
@@ -149,13 +300,39 @@ export function createAircraft(world: World, burst: (point: Vec3) => void) {
 
   function dispose() {
     for (const joint of joints.values()) world.removeConstraint(joint)
+    for (const wheel of looseGear) world.removeBody(wheel)
     for (const body of Object.values(bodies)) world.removeBody(body)
   }
   return {
-    bodies, step, dispose, trigger, canTrigger,
+    bodies, step, dispose, trigger, canTrigger, toggleGear, looseGear,
+    cycleFlaps() { if (!crashed) flapTarget = (flapTarget+15)%45 },
+    toggleAirbrake() { if (!crashed) airbrake = !airbrake },
+    toggleDump() { if (!crashed && fuel) dumping = !dumping },
+    toggleLevel() { if (canLevel()) autoLevel = !autoLevel },
+    extinguish,
+    get flapTarget() { return flapTarget },
+    get flaps() { return flaps },
+    get airbrake() { return airbrake },
+    get spoilers() { return spoilers },
+    get surfacesMoving() { return !crashed && (flaps !== flapTarget || spoilers !== Number(airbrake)) },
+    get onGround() { return gear === 1 && wheelContact > 0 },
+    get stallSpeed() { return 68*Math.sqrt(9.81/(22*liftFactor())) },
+    get fuel() { return fuel },
+    get dumping() { return !crashed && dumping },
+    get leftLeak() { return !crashed && fuel > 0 && !connected('leftWing') },
+    get rightLeak() { return !crashed && fuel > 0 && (tankDamage || !connected('rightWing')) },
+    get charges() { return charges },
+    get discharging() { return discharge > 0 && !crashed },
+    get hydraulic() { return hydraulic },
+    get autoLevel() { return autoLevel && !crashed },
+    get canLevel() { return canLevel() },
+    get gear() { return gear },
+    get gearMoving() { return gear !== gearTarget },
+    get gearBroken() { return gearBroken },
+    get gForce() { return gForce },
     active: active as ReadonlySet<Failure>,
     get thrust() { return thrust },
-    set thrust(value: number) { thrust = Math.max(0, Math.min(1, value)) },
+    set thrust(value: number) { thrust = fuel ? Math.max(0, Math.min(1, value)) : 0 },
     get crashed() { return crashed },
     get broken() { return parts.filter(part => !connected(part)).length },
   }
