@@ -1,11 +1,22 @@
 import * as T from 'three'
 import type { Body, Vec3, World } from 'cannon-es'
+import { debris } from './debris'
+import { smoke } from './smoke'
 import type { createAircraft } from '../physics/aircraftBody'
 
 type Aircraft = ReturnType<typeof createAircraft>
-type Kind = 'burst' | 'fire' | 'smoke' | 'spark'
+type Kind = 'burst' | 'fire' | 'spark'
 
 export function particles(scene: T.Scene) {
+  const fragments = debris(scene)
+  const trail = smoke(scene)
+  const vapor = smoke(scene,true)
+  // Keep the light count constant to avoid recompiling materials during a crash.
+  const flashes = Array.from({length:2},()=>{
+    const light = new T.PointLight(0xff8c35,0,42)
+    scene.add(light)
+    return light
+  })
   const pool = Array.from({ length: 640 }, () => ({
     position: new T.Vector3(), velocity: new T.Vector3(), color: new T.Color(),
     life: 0, duration: 0, size: 0, kind: 'burst' as Kind,
@@ -25,16 +36,26 @@ export function particles(scene: T.Scene) {
     const p = pool[index++ % pool.length]
     p.kind = kind
     p.position.copy(point)
-    p.color.setHex(color)
+    p.color.setHex(color).multiplyScalar(kind === 'burst' ? 5 : 2.8)
     p.duration = p.life = duration
     p.size = size
     return p.velocity
   }
 
-  function burst(point: Vec3) {
+  function burst(body: Body) {
+    burning.add(body)
+    fragments.scatter(body)
+    const point = body.position
+    const flash = flashes[0].intensity <= flashes[1].intensity ? flashes[0] : flashes[1]
+    flash.position.copy(point)
+    flash.position.y += 3
+    flash.intensity = 3400
+    origin.copy(point)
+    trail.emit(origin,1.5)
+    slide.copy(body.velocity)
     for (let i=0; i<20; i++) {
-      const velocity = spawn('burst',point,1 + Math.random(),1,[0xff7226,0xffcf61,0x46505a][i%3])
-      velocity.randomDirection().multiplyScalar(18)
+      const velocity = spawn('burst',point,.4 + Math.random()*.5,1 + Math.random()*1.6,[0xff5315,0xffad26,0xfff4b1][i%3])
+      velocity.randomDirection().multiplyScalar(15).addScaledVector(slide,.4)
       velocity.y += 12
     }
   }
@@ -49,13 +70,24 @@ export function particles(scene: T.Scene) {
       velocity.randomDirection().multiplyScalar(4)
       velocity.y += 8
     }
-    if (ticks % 6 === 0) {
+    // Slow wreckage needs fewer overlapping plumes than a fast-moving engine.
+    const interval = body.velocity.lengthSquared() < 900 ? 18 : 6
+    if (ticks % interval === 0) {
       origin.y += 2
-      const velocity = spawn('smoke',origin,2 + Math.random(),size*2.4,
-        Math.random() < .5 ? 0x101114 : 0x252528)
-      velocity.randomDirection().multiplyScalar(2)
-      velocity.y += 9
-      velocity.x += 3
+      trail.emit(origin,size)
+    }
+  }
+
+  function flightTrails(plane:Aircraft) {
+    const { fuselage,leftWing,rightWing } = plane.bodies
+    if (plane.leftLeak) vapor.emit(origin.set(-2,0,1).applyQuaternion(fuselage.quaternion).add(fuselage.position),1.4,5)
+    if (plane.rightLeak) vapor.emit(origin.set(6,0,-1).applyQuaternion(fuselage.quaternion).add(fuselage.position),1.4,5)
+    const highLoad = Math.abs(plane.gForce)>1.65 && !plane.onGround
+    if (!highLoad && !plane.dumping) return
+    for (const wing of [leftWing,rightWing]) {
+      const side = wing === leftWing ? -1 : 1
+      if (highLoad) vapor.emit(origin.set(side*8,0,4).applyQuaternion(wing.quaternion).add(wing.position),1)
+      if (plane.dumping) vapor.emit(origin.set(side*4,-.2,4).applyQuaternion(wing.quaternion).add(wing.position),1.3,3)
     }
   }
 
@@ -63,9 +95,10 @@ export function particles(scene: T.Scene) {
   function emit(plane: Aircraft, world: World) {
     ticks++
     const { fuselage, leftEngine, rightEngine } = plane.bodies
-    if (plane.active.has('Engine Fire')) burning.add(rightEngine)
-    if (plane.active.has('Bird Strike')) burning.add(leftEngine)
-    if (plane.crashed) burning.add(fuselage)
+    if (!plane.crashed) {
+      if (!plane.active.has('Engine Fire')) burning.delete(rightEngine)
+      flightTrails(plane)
+    }
     let sparks = 0
     for (const contact of world.contacts) {
       const { bi, bj, ni } = contact
@@ -91,6 +124,10 @@ export function particles(scene: T.Scene) {
   }
 
   function update(dt: number) {
+    fragments.update(dt)
+    trail.update(dt)
+    vapor.update(dt)
+    for (const light of flashes) light.intensity *= Math.exp(-12*dt)
     batch.count = 0
     for (const p of pool) {
       p.life -= dt
@@ -98,7 +135,7 @@ export function particles(scene: T.Scene) {
       p.position.addScaledVector(p.velocity,dt)
       if (p.kind === 'burst' || p.kind === 'spark') p.velocity.y -= 18*dt
       const remaining = p.life / p.duration
-      const scale = p.kind === 'smoke' ? Math.min(1.5-remaining,remaining*5) : Math.sqrt(remaining)
+      const scale = Math.sqrt(remaining)
       transform.position.copy(p.position)
       transform.scale.setScalar(p.size*scale)
       transform.quaternion.identity()
@@ -116,8 +153,12 @@ export function particles(scene: T.Scene) {
 
   function clear() {
     burning.clear()
+    fragments.clear()
+    trail.clear()
+    vapor.clear()
+    for (const light of flashes) light.intensity = 0
     for (const p of pool) p.life = 0
     batch.count = ticks = index = 0
   }
-  return { burst, emit, update, clear }
+  return { burst, emit, update, clear, burning }
 }
