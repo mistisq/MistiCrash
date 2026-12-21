@@ -48,8 +48,8 @@ function cloudBanks(scene:T.Scene) {
         float density = texture2D(puff,tex).a;
         vec3 c = mix(vec3(.39,.40,.49),vec3(2.,1.53,1.12),smoothstep(.15,.8,tex.y));
         c += vec3(.65,.35,.13)*(1.-density);
-        c = mix(c,horizon,smoothstep(600.,3300.,distanceToEye));
-        float fade = smoothstep(14.,115.,distanceToEye)*(1.-smoothstep(2750.,4100.,distanceToEye));
+        c = mix(c,horizon,smoothstep(2400.,13200.,distanceToEye));
+        float fade = smoothstep(14.,115.,distanceToEye)*(1.-smoothstep(11000.,16400.,distanceToEye));
         gl_FragColor = vec4(c,.68*density*fade);
         #include <colorspace_fragment>
       }`,
@@ -57,7 +57,7 @@ function cloudBanks(scene:T.Scene) {
   const clouds = new T.InstancedMesh(new T.PlaneGeometry(),material,320)
   const matrix = new T.Matrix4()
   for (let i=0;i<32;i++) {
-    const x = rand()*5000-2500, y = 215+rand()*440, z = rand()*5000-2500
+    const x = rand()*20000-10000, y = 680+rand()*1250, z = rand()*20000-10000
     for (let j=0;j<10;j++) {
       const dx = rand()-.5, size = 130+rand()*150
       matrix.makeScale(size*1.6,size*.85,1)
@@ -72,7 +72,7 @@ function cloudBanks(scene:T.Scene) {
     for (let i=0;i<clouds.count;i++) {
       clouds.getMatrixAt(i,matrix)
       matrix.elements[12] += dt*9
-      if (matrix.elements[12]>4200) matrix.elements[12] -= 8400
+      if (matrix.elements[12]>12000) matrix.elements[12] -= 24000
       clouds.setMatrixAt(i,matrix)
     }
     clouds.instanceMatrix.needsUpdate = true
@@ -85,8 +85,8 @@ export function atmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Persp
   renderer.toneMappingExposure = 1.05
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFSoftShadowMap
-  scene.fog = new T.FogExp2(horizon,.00055)
-  const sky = new T.Mesh(new T.SphereGeometry(4500,32,24), new T.ShaderMaterial({
+  scene.fog = new T.FogExp2(horizon,.0001375)
+  const sky = new T.Mesh(new T.SphereGeometry(18000,32,24), new T.ShaderMaterial({
     side:T.BackSide, depthWrite:false,
     uniforms:{horizon:{value:horizon},sunlight:{value:sunlight}},
     vertexShader:`
@@ -112,7 +112,7 @@ export function atmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Persp
   const environment = new T.Scene()
   environment.add(sky)
   const generator = new T.PMREMGenerator(renderer)
-  scene.environment = generator.fromScene(environment,0,.1,5200,{size:mobile ? 128 : 256}).texture
+  scene.environment = generator.fromScene(environment,0,.1,20800,{size:mobile ? 128 : 256}).texture
   generator.dispose()
   scene.environmentIntensity = .68
   const sun = new T.DirectionalLight(0xffce93,3.35)

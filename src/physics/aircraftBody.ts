@@ -73,7 +73,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     const { offset, size, mass, parent } = sections[part]
     const body = new Body({
       collisionFilterGroup: 2,
-      mass, position: new Vec3(offset[0], 64 + offset[1], 840 + offset[2]),
+      mass, position: new Vec3(offset[0], 64 + offset[1], 2800 + offset[2]),
       velocity: new Vec3(0, 0, -68), linearDamping: 0,
       shape: new Box(new Vec3(...size).scale(.5)),
     })

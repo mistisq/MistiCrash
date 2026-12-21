@@ -4,7 +4,7 @@ import { Heightfield, type ContactEquation } from 'cannon-es'
 import { createAircraft } from './physics/aircraftBody'
 import { createWorld } from './physics/world'
 import { atmosphere, sunlight } from './scene/atmosphere'
-import { terrain, heights, spacing } from './scene/terrain'
+import { terrain, heights, spacing, half } from './scene/terrain'
 import { planeMesh } from './scene/planeMesh'
 import { particles } from './scene/particles'
 import { soundEngine } from './audio/soundEngine'
@@ -14,7 +14,7 @@ import { parts } from './types'
 function start() {
   const renderer = new T.WebGLRenderer({ canvas:document.querySelector('canvas')!, antialias:false })
   const scene = new T.Scene()
-  const camera = new T.PerspectiveCamera(57,1,.3,5200)
+  const camera = new T.PerspectiveCamera(57,1,1,20800)
   const render = atmosphere(renderer,scene,camera)
   const updateTerrain = terrain(scene,sunlight)
 
@@ -87,7 +87,7 @@ function start() {
     }
     updateDetails(hud.paused ? 0 : elapsed,aircraft,effects.burning)
     const {position} = meshes.fuselage
-    if (Math.max(Math.abs(position.x),Math.abs(position.z))>2250 || position.y < -20) {
+    if (Math.max(Math.abs(position.x),Math.abs(position.z))>half-600 || position.y < -20) {
       hud.restart()
       return
     }
