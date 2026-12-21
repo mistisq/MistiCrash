@@ -125,7 +125,7 @@ summary::-webkit-details-marker { display:none }
   .actions button { font-size:11px }
   summary { width:102px; font-size:11px }
 }
-@media (max-width:880px) {
+@media (max-width:990px) {
   :root { --bar:48px }
   header { grid-template-columns:auto 1fr; gap:5px }
   section { grid-area:2/1/3/3 }
@@ -164,4 +164,19 @@ summary::-webkit-details-marker { display:none }
   summary { width:70px; font-size:10px }
   #pause { min-width:51px; max-width:51px }
   .actions button { min-width:34px }
+}
+
+.aircraft {
+  display:grid; align-content:center; gap:1px; width:105px; padding:3px 6px;
+  background:var(--panel); border:var(--line); border-radius:3px; color:var(--label);
+  font-size:10px; letter-spacing:.08em; pointer-events:auto; cursor:pointer;
+}
+.aircraft select {
+  width:100%; padding:0; border:0; background:var(--panel); color:var(--accent);
+  font:600 12px ui-monospace,monospace; text-transform:uppercase; cursor:pointer;
+}
+.aircraft:focus-within { outline:2px solid var(--accent) }
+@media (max-width:550px) {
+  .aircraft { position:absolute; top:101px; left:0; height:42px; width:96px }
+  .alerts { left:auto; right:var(--right); width:calc(100% - 126px); transform:none; justify-content:flex-end }
 }

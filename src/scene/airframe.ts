@@ -144,7 +144,7 @@ export function airframe() {
   return { hull,cone,bulkhead,tailFrame }
 }
 
-export function landingGear(scene:T.Scene) {
+export function landingGear(scene:T.Scene,mounts=gearMounts,scale=1) {
   const rubber = new T.MeshStandardMaterial({color:0x15191e,roughness:.84})
   const chrome = new T.MeshStandardMaterial({color:0xdce3e8,metalness:.89,roughness:.19})
   const steel = new T.MeshStandardMaterial({color:0x78828c,metalness:.6,roughness:.36})
@@ -153,8 +153,9 @@ export function landingGear(scene:T.Scene) {
   const rim = new T.CylinderGeometry(.28,.36,.4,24).rotateZ(Math.PI/2)
   const hub = new T.CylinderGeometry(.14,.14,.46,12).rotateZ(Math.PI/2)
   const up = new T.Vector3(0,1,0)
-  return gearMounts.map(([x,y,z])=>{
+  return mounts.map(([x,y,z])=>{
     const leg = new T.Group()
+    leg.scale.setScalar(scale)
     scene.add(leg)
     const length = y-axleY
     function piece(geo:T.BufferGeometry,mat:T.Material,pos:T.Vector3) {
@@ -192,6 +193,6 @@ export function landingGear(scene:T.Scene) {
       leg.add(spot,spot.target)
       piece(new T.SphereGeometry(.14,12,8),lamp,spot.position)
     }
-    return {leg,length,pivot:new T.Vector3(x,y,z),spot}
+    return {leg,length:length*scale,pivot:new T.Vector3(x,y,z).multiplyScalar(scale),spot}
   })
 }

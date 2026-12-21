@@ -1,3 +1,4 @@
+import { fleet, type Model } from '../types/fleet'
 import * as T from 'three'
 import { parts, type Part } from '../types'
 import type { createAircraft, SkinImpact } from '../physics/aircraftBody'
@@ -13,7 +14,7 @@ function refresh(geometry:T.BufferGeometry) {
   geometry.computeBoundingBox()
 }
 
-export function skinDamage(groups:Record<Part,T.Group>) {
+export function skinDamage(groups:Record<Part,T.Group>,model:Model) {
   const skins = new Map<Part,Skin[]>()
   const original = new Map<T.BufferGeometry,{positions:Float32Array; colors:Float32Array}>()
   for (const part of parts) {
@@ -43,8 +44,8 @@ export function skinDamage(groups:Record<Part,T.Group>) {
       if (part==='fuselage' && contact.z < -15.9 && force.z>.65) {
         contact.set(contact.x*.2,contact.y*.2,-18)
       }
-      const tip = contact.x*wingSide > 7.4
-      if (tip) contact.z = Math.max(2.45,contact.z)
+      const tip = contact.x*wingSide > (fleet[model].span-fleet[model].radius)/2-.6
+      if (tip && model==='airliner') contact.z = Math.max(2.45,contact.z)
       return {contact,force,tip,severity,radiusSq:radius*radius,center:new T.Vector3(),closest:Infinity}
     })
     // Snap box contacts to the actual skin, including tapered and swept ends.

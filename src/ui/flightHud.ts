@@ -1,3 +1,4 @@
+import { fleet, models, type Model } from '../types/fleet'
 import type { createAircraft } from '../physics/aircraftBody'
 import { failures, type Controls } from '../types'
 import type { soundEngine } from '../audio/soundEngine'
@@ -26,7 +27,7 @@ function instrument(label:string,unit:string) {
   return `<div><small>${label} <em>${unit}</em></small><output aria-label="${label} ${unit}"></output></div>`
 }
 
-export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof createAircraft>, sound: ReturnType<typeof soundEngine>) {
+export function flightHud(reset: (model?:Model) => void, aircraft: () => ReturnType<typeof createAircraft>, sound: ReturnType<typeof soundEngine>) {
   const root = document.querySelector('main')!
   root.innerHTML = `
     <header>
@@ -41,6 +42,11 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
         ${instrument('G-LOAD','')}${instrument('FUEL','')}${instrument('HDG','')}
       </section>
       <div class="actions">
+        <label class="aircraft">Aircraft
+          <select aria-label="Aircraft">
+            ${models.map(id=>`<option value="${id}">${fleet[id].name}</option>`).join('')}
+          </select>
+        </label>
         <button id="cam" title="Cycle camera">CAM</button>
         <button id="slow" aria-pressed="false" title="Quarter speed">SLO-MO</button>
         <button id="mute" aria-label="Mute sound" aria-pressed="false" title="Mute (M)">${icon('sound')}</button>
@@ -145,11 +151,23 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
     reset()
     toggle(false)
   }
+  const selector = root.querySelector('select')!
+  selector.value = aircraft().model
+  selector.onchange = ()=>{
+    const model = models[selector.selectedIndex]
+    if (!model || model===aircraft().model) return
+    panel.open = false
+    mode = 0
+    cameraLabel()
+    reset(model)
+    toggle(paused)
+    selector.blur()
+  }
   pause.onclick = () => toggle(!paused)
   root.querySelector<HTMLButtonElement>('#reset')!.onclick = restart
   window.addEventListener('blur',()=>{ if (!paused) toggle(true) })
   window.addEventListener('keydown',e=>{
-    if (e.altKey || e.metaKey || e.ctrlKey || e.repeat) return
+    if (e.target===selector || e.altKey || e.metaKey || e.ctrlKey || e.repeat) return
     sound.unlock()
     shortcuts.get(e.code)?.click()
     if (e.code === 'KeyM') mute.click()

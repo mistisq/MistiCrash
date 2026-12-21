@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { type Body, Vec3, type World } from 'cannon-es'
+import { fleet, wingCenter } from '../types/fleet'
 import { debris } from './debris'
 import { smoke } from './smoke'
 import type { createAircraft } from '../physics/aircraftBody'
@@ -81,14 +82,17 @@ export function particles(scene: T.Scene) {
 
   function flightTrails(plane:Aircraft) {
     const { fuselage,leftWing,rightWing } = plane.bodies
-    if (plane.leftLeak) vapor.emit(origin.set(-2,0,1).applyQuaternion(fuselage.quaternion).add(fuselage.position),1.4,5)
-    if (plane.rightLeak) vapor.emit(origin.set(6,0,-1).applyQuaternion(fuselage.quaternion).add(fuselage.position),1.4,5)
+    const {scale,span,wingY,wingZ,radius} = fleet[plane.model]
+    if (plane.leftLeak) vapor.emit(origin.set(-radius,wingY,wingZ).multiplyScalar(scale).applyQuaternion(fuselage.quaternion).add(fuselage.position),1.4,5)
+    if (plane.rightLeak) vapor.emit(origin.set(6,wingY,wingZ-2).multiplyScalar(scale).applyQuaternion(fuselage.quaternion).add(fuselage.position),1.4,5)
     const highLoad = Math.abs(plane.gForce)>1.65 && !plane.onGround
     if (!highLoad && !plane.dumping) return
     for (const wing of [leftWing,rightWing]) {
       const side = wing === leftWing ? -1 : 1
-      if (highLoad) vapor.emit(origin.set(side*8,0,4).applyQuaternion(wing.quaternion).add(wing.position),1)
-      if (plane.dumping) vapor.emit(origin.set(side*4,-.2,4).applyQuaternion(wing.quaternion).add(wing.position),1.3,3)
+      const tip = span-wingCenter(plane.model)
+      const z = plane.model==='bush' ? 1 : plane.model==='cargo' ? 3 : 4
+      if (highLoad) vapor.emit(origin.set(side*tip,0,z).multiplyScalar(scale).applyQuaternion(wing.quaternion).add(wing.position),1)
+      if (plane.dumping) vapor.emit(origin.set(side*tip*.5,-.2,z).multiplyScalar(scale).applyQuaternion(wing.quaternion).add(wing.position),1.3,3)
     }
   }
 

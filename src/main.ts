@@ -10,6 +10,7 @@ import { particles } from './scene/particles'
 import { soundEngine } from './audio/soundEngine'
 import { flightHud } from './ui/flightHud'
 import { parts } from './types'
+import type { Model } from './types/fleet'
 
 function start() {
   const renderer = new T.WebGLRenderer({ canvas:document.querySelector('canvas')!, antialias:false })
@@ -21,17 +22,18 @@ function start() {
   const world = createWorld(heights,spacing)
   const ground = world.bodies.find(body => body.shapes[0] instanceof Heightfield)!
   const surface = ground.shapes[0] as Heightfield
-  const { meshes,updateDetails } = planeMesh(scene)
+  let model:Model = 'airliner'
+  let visual = planeMesh(scene,model)
   const effects = particles(scene)
   const sound = soundEngine()
   function spawnAircraft() {
     return createAircraft(world,body=>{
       effects.burst(body)
       sound.impact()
-    })
+    },model)
   }
   let aircraft = spawnAircraft()
-  const updateCamera = flightCamera(camera,renderer.domElement,meshes.fuselage,surface)
+  let view = flightCamera(camera,renderer.domElement,visual.meshes.fuselage,surface,model)
   const local = new Vec3()
   const nextRotation = new T.Quaternion()
 
@@ -51,8 +53,16 @@ function start() {
     }
   }
   trackImpacts()
-  const hud = flightHud(()=>{
+  const hud = flightHud((selection=model)=>{
     aircraft.dispose()
+    if (selection!==model) {
+      view.dispose()
+      visual.dispose()
+      model = selection
+      visual = planeMesh(scene,model)
+      view = flightCamera(camera,renderer.domElement,visual.meshes.fuselage,surface,model)
+    }
+    remaining = 0
     aircraft = spawnAircraft()
     effects.clear()
     impact = vibrationTime = 0
@@ -76,6 +86,7 @@ function start() {
       }
       effects.update(elapsed)
     }
+    const {meshes,updateDetails} = visual
     for (const part of parts) {
       const mesh = meshes[part], body = aircraft.bodies[part]
       // Interpolate between fixed steps for smooth quarter-speed playback.
@@ -88,7 +99,7 @@ function start() {
       hud.restart()
       return
     }
-    updateCamera(hud.cameraMode,seconds)
+    view.update(hud.cameraMode,seconds)
 
     if (!hud.paused) {
       vibrationTime += elapsed

@@ -1,3 +1,4 @@
+import { fleet, type Model } from '../types/fleet'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Heightfield } from 'cannon-es'
@@ -6,7 +7,8 @@ import { half } from './terrain'
 export const cameraModes = ['Chase','Cockpit','Wing'] as const
 type Mode = typeof cameraModes[number]
 
-export function flightCamera(camera:T.PerspectiveCamera,canvas:HTMLCanvasElement,core:T.Group,surface:Heightfield) {
+export function flightCamera(camera:T.PerspectiveCamera,canvas:HTMLCanvasElement,core:T.Group,surface:Heightfield,model:Model) {
+  const design = fleet[model]
   // Keep orbit input isolated from camera transitions and impact shake.
   const view = camera.clone()
   view.position.set(0,13,Math.max(44,43/camera.aspect))
@@ -30,11 +32,11 @@ export function flightCamera(camera:T.PerspectiveCamera,canvas:HTMLCanvasElement
   // The shell and glass are front-sided. From inside, the existing frame
   // geometry surrounds the view and the glare shield masks the lower nose.
   const shield = new T.Mesh(new T.BoxGeometry(3,.42,.66),new T.MeshLambertMaterial({color:0x18232c}))
-  shield.position.set(0,.14,-17)
+  shield.position.set(0,design.eye[1]-.45,design.eye[2]-.75)
   shield.visible = false
   core.add(shield)
 
-  return (next:Mode,seconds:number)=>{
+  function update(next:Mode,seconds:number) {
     if (next!==mode) {
       previous.copy(offset)
       previousRotation.copy(orientation)
@@ -44,23 +46,27 @@ export function flightCamera(camera:T.PerspectiveCamera,canvas:HTMLCanvasElement
     }
     if (mode==='Chase') {
       orbit.update()
-      eye.copy(view.position)
+      eye.copy(view.position).multiplyScalar(design.scale*Math.max(1,design.span/18))
       const floor = surface.getHeightAt(core.position.x+eye.x+half,half-core.position.z-eye.z,true)
       eye.y = Math.max(eye.y,floor+1-core.position.y)
       target.set(0,0,0)
       up.set(0,1,0)
     } else {
       if (mode==='Cockpit') {
-        eye.set(-.18,.59,-16.25)
-        target.set(-.18,.53,-18)
+        eye.set(...design.eye)
+        target.set(eye.x,eye.y-.06,eye.z-1.75)
       } else {
         // Remain on the airframe so a departing starboard wing stays in view.
-        eye.set(14,1,-8)
-        target.set(7,-1.35,-2)
+        target.set(...design.engine)
+        target.y += .45
+        if (model==='fighter') {
+          target.z = 12
+          eye.set(9,2,19)
+        } else eye.set(target.x+7,target.y+2.35,target.z-6)
         if (camera.aspect<.8) eye.lerp(target,1-.8/camera.aspect)
       }
-      eye.applyQuaternion(core.quaternion)
-      target.applyQuaternion(core.quaternion)
+      eye.multiplyScalar(design.scale).applyQuaternion(core.quaternion)
+      target.multiplyScalar(design.scale).applyQuaternion(core.quaternion)
       up.set(0,1,0).applyQuaternion(core.quaternion)
     }
     rotation.setFromRotationMatrix(look.lookAt(eye,target,up))
@@ -77,4 +83,5 @@ export function flightCamera(camera:T.PerspectiveCamera,canvas:HTMLCanvasElement
       camera.updateProjectionMatrix()
     }
   }
+  return {update,dispose:()=>orbit.dispose()}
 }
