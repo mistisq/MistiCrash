@@ -1,6 +1,8 @@
 import { Body, Box, Material, Sphere, LockConstraint, Vec3, type ContactEquation, type World } from 'cannon-es'
 import { axleY, gearMounts, wheelRadius, parts, type Controls, type Failure, type Part, type Vector } from '../types'
 
+export type SkinImpact = { point: Vec3; inward: Vec3; speed: number }
+
 type Section = { offset: Vector; size: Vector; mass: number; parent?: Part }
 const sections: Record<Part, Section> = {
   fuselage: { offset: [0,0,0], size: [3.8,3.8,32], mass: 24 },
@@ -15,6 +17,9 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
   const bodies = {} as Record<Part, Body>
   const joints = new Map<Part, LockConstraint>()
   const impacts = new Set<Part>()
+  const skinImpacts = new Map<Part, SkinImpact[]>()
+  const bodyParts = new Map<Body, Part>()
+  let scrapeTime = 0
   const active = new Set<Failure>()
   let thrust = .4
   let fireTime = 0, charges = 2, discharge = 0
@@ -35,6 +40,35 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
   const acceleration = new Vec3()
   const upAxis = new Vec3(0,1,0)
 
+  // Contact offsets and normals are world-oriented. Snapshot them before
+  // Cannon recycles the equation or the section spins away from the joint.
+  function recordImpact(part: Part, contact: ContactEquation, speed: number, wheel = -1) {
+    const body = bodies[part]
+    const first = contact.bi === body
+    if ((first ? contact.bj : contact.bi).mass || speed < .8) return
+    const point = body.vectorToLocalFrame(first ? contact.ri : contact.rj)
+    const inward = body.vectorToLocalFrame(contact.ni)
+    if (first) inward.negate(inward)
+    // A failed strut transfers the strike to its bay. Wheel contacts are
+    // reported on the core even when the bay belongs to a wing.
+    if (wheel >= 0) {
+      const [x,y,z] = gearMounts[wheel]
+      part = x < 0 ? 'leftWing' : x > 0 ? 'rightWing' : 'fuselage'
+      const [dx,dy,dz] = sections[part].offset
+      point.set(x-dx,y-dy,z-dz)
+    }
+    const hits = skinImpacts.get(part) ?? []
+    // Spread the budget across the contact patch instead of using the first
+    // few adjacent triangles from a heightfield.
+    const spacing = part === 'fuselage' ? 5 : part.endsWith('Wing') ? 3 : 1.6
+    const nearby = hits.find(hit=>hit.point.distanceSquared(point) < spacing*spacing
+      && hit.inward.dot(inward) > .8)
+    if (nearby) {
+      if (nearby.speed < speed) Object.assign(nearby,{point,inward,speed})
+    } else if (hits.length < 8) hits.push({point,inward,speed})
+    skinImpacts.set(part,hits)
+  }
+
   for (const part of parts) {
     const { offset, size, mass, parent } = sections[part]
     const body = new Body({
@@ -44,6 +78,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
       shape: new Box(new Vec3(...size).scale(.5)),
     })
     bodies[part] = body
+    bodyParts.set(body,part)
     world.addBody(body)
     if (parent) {
       const joint = new LockConstraint(bodies[parent], body)
@@ -52,15 +87,18 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
       world.addConstraint(joint)
     }
     body.addEventListener('collide', ({ contact }: { contact: ContactEquation }) => {
-      if (!connected(part)) return
       const impact = Math.abs(contact.getImpactVelocityAlongNormal())
-      if (part === 'fuselage' && wheels.some(w=>contact.si===w || contact.sj===w)) {
+      const wheel = part === 'fuselage' ? wheels.findIndex(w=>contact.si===w || contact.sj===w) : -1
+      if (wheel >= 0) {
         if (impact > 5) {
+          recordImpact(part,contact,impact,wheel)
           snapPending = true
           impacts.add(part)
         }
         return
       }
+      recordImpact(part,contact,impact)
+      if (!connected(part)) return
       if (impact > 6 || (body.velocity.length() > 35 && impact > 1)) impacts.add(part)
     })
   }
@@ -272,6 +310,19 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     if (!crashed) fly(input, dt)
     acceleration.copy(core.velocity)
     world.step(dt)
+    // The collide event only fires on first contact. Sample fast skids
+    // separately, including detached sections, without scoring wheel roll.
+    scrapeTime += dt
+    if (scrapeTime >= .16) {
+      scrapeTime = 0
+      for (const contact of world.contacts) {
+        const body = contact.bi.mass ? contact.bi : contact.bj
+        const part = bodyParts.get(body)
+        if (!part || wheels.some(w=>contact.si===w || contact.sj===w)) continue
+        const speed = body.velocity.length()
+        if (speed > 8) recordImpact(part,contact,Math.min(4,speed*.1))
+      }
+    }
     // A short grace period bridges intermittent rolling contacts between steps.
     wheelContact = Math.max(0,wheelContact-dt)
     if (gear === 1 && world.contacts.some(c=>wheels.some(w=>c.si===w || c.sj===w))) {
@@ -304,7 +355,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     for (const body of Object.values(bodies)) world.removeBody(body)
   }
   return {
-    bodies, step, dispose, trigger, canTrigger, toggleGear, looseGear,
+    bodies, step, dispose, trigger, canTrigger, toggleGear, looseGear, connected, skinImpacts,
     cycleFlaps() { if (!crashed) flapTarget = (flapTarget+15)%45 },
     toggleAirbrake() { if (!crashed) airbrake = !airbrake },
     toggleDump() { if (!crashed && fuel) dumping = !dumping },

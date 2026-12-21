@@ -7,8 +7,17 @@ export function debris(scene: T.Scene) {
     position:new T.Vector3(), velocity:new T.Vector3(), spin:new T.Vector3(),
     rotation:new T.Euler(), size:new T.Vector3(), life:0,
   }))
-  const metal = new T.InstancedMesh(new T.DodecahedronGeometry(1),
-    new T.MeshStandardMaterial({metalness:.52,roughness:.42,flatShading:true}),chunks.length)
+  // Thin, buckled scraps with an uneven shear line instead of solid chunks.
+  const scrap = new T.BufferGeometry()
+  scrap.setAttribute('position',new T.Float32BufferAttribute([
+    -1,0,-.6, -.44,.6,-.86, .33,-.2,-.65, .98,.35,-.29,
+    -.86,-.26,.74, -.27,.94,.43, .12,.23,.98, .84,.49,.28,
+  ],3))
+  scrap.setIndex([0,4,1,1,4,5,1,5,2,2,5,6,2,6,3,3,6,7])
+  scrap.computeVertexNormals()
+  const metal = new T.InstancedMesh(scrap,new T.MeshStandardMaterial({
+    metalness:.52,roughness:.42,flatShading:true,side:T.DoubleSide,
+  }),chunks.length)
   metal.count = 0
   metal.frustumCulled = false
   metal.castShadow = true
