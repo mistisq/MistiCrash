@@ -43,6 +43,8 @@ header {
 }
 .actions { display:flex; gap:4px; justify-self:end }
 .actions button { min-width:42px }
+#slow { min-width:58px }
+#cam.selected,#slow[aria-pressed=true] { background:#193641; color:var(--accent); border-color:var(--accent) }
 #pause { padding:0 10px; min-width:112px; background:var(--accent); color:#10252b; border-color:var(--accent) }
 #pause:active { background:#c8edf0 }
 section { display:grid; grid-template-columns:1fr 1.1fr 1.3fr 1fr 1.15fr 1fr; align-items:center; height:var(--bar) }
@@ -123,7 +125,7 @@ summary::-webkit-details-marker { display:none }
   .actions button { font-size:11px }
   summary { width:102px; font-size:11px }
 }
-@media (max-width:790px) {
+@media (max-width:880px) {
   :root { --bar:48px }
   header { grid-template-columns:auto 1fr; gap:5px }
   section { grid-area:2/1/3/3 }
@@ -148,4 +150,18 @@ summary::-webkit-details-marker { display:none }
 @media (max-height:410px) and (max-width:560px) {
   .controls { flex-direction:row }
   .systems { grid-template-columns:repeat(2,48px) }
+}
+
+@media (max-width:430px) {
+  .actions { gap:2px }
+  .actions button { min-width:36px; font-size:10px }
+  #slow { min-width:48px }
+  #pause { min-width:82px; padding:0 2px }
+  summary { width:82px; gap:3px }
+  summary svg { display:none }
+}
+@media (max-width:360px) {
+  summary { width:70px; font-size:10px }
+  #pause { min-width:51px; max-width:51px }
+  .actions button { min-width:34px }
 }

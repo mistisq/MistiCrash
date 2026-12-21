@@ -1,6 +1,7 @@
 import type { createAircraft } from '../physics/aircraftBody'
 import { failures, type Controls } from '../types'
 import type { soundEngine } from '../audio/soundEngine'
+import { cameraModes } from '../scene/flightCamera'
 import './style.css'
 
 const paths = {
@@ -40,6 +41,8 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
         ${instrument('G-LOAD','')}${instrument('FUEL','')}${instrument('HDG','')}
       </section>
       <div class="actions">
+        <button id="cam" title="Cycle camera">CAM</button>
+        <button id="slow" aria-pressed="false" title="Quarter speed">SLO-MO</button>
         <button id="mute" aria-label="Mute sound" aria-pressed="false" title="Mute (M)">${icon('sound')}</button>
         <button id="reset" aria-label="Reset" title="Reset (R)">${icon('reset')}</button>
         <button id="pause" title="Play or pause (P)">Start flight</button>
@@ -70,6 +73,23 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
       </div>
     </div>`
   const system = (id:string)=>root.querySelector<HTMLButtonElement>('#'+id)!
+  const cam = system('cam'), slow = system('slow')
+  let mode = 0, timeScale = 1
+  function cameraLabel() {
+    cam.title = 'Cycle camera · '+cameraModes[mode]
+    cam.setAttribute('aria-label',cam.title)
+    cam.classList.toggle('selected',mode!==0)
+  }
+  cameraLabel()
+  cam.onclick = ()=>{
+    mode = (mode+1)%cameraModes.length
+    cameraLabel()
+  }
+  slow.onclick = ()=>{
+    timeScale = timeScale===1 ? .25 : 1
+    slow.setAttribute('aria-pressed',String(timeScale!==1))
+    sound.slowMotion(timeScale!==1)
+  }
   const flaps = system('flaps'), brake = system('brake'), dump = system('dump')
   const extinguisher = system('extinguish'), ap = system('ap')
   const shortcuts = new Map([['KeyF',flaps],['KeyB',brake],['KeyD',dump],['KeyE',extinguisher],['KeyA',ap]])
@@ -237,5 +257,10 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
       display(tags[i],active ? 'FAIL' : 'OK')
     })
   }
-  return { controls,update,restart,get paused(){ return paused } }
+  return {
+    controls,update,restart,
+    get paused(){ return paused },
+    get cameraMode(){ return cameraModes[mode] },
+    get timeScale(){ return timeScale },
+  }
 }

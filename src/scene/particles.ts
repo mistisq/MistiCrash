@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { Body, Vec3, World } from 'cannon-es'
+import { type Body, Vec3, type World } from 'cannon-es'
 import { debris } from './debris'
 import { smoke } from './smoke'
 import type { createAircraft } from '../physics/aircraftBody'
@@ -28,6 +28,7 @@ export function particles(scene: T.Scene) {
   const transform = new T.Object3D()
   const origin = new T.Vector3()
   const slide = new T.Vector3()
+  const velocity = new Vec3(), tangent = new Vec3()
   const burning = new Set<Body>()
   let index = 0
   let ticks = 0
@@ -105,8 +106,9 @@ export function particles(scene: T.Scene) {
       if (bi.mass && bj.mass) continue
       const body = bi.mass ? bi : bj
       const offset = bi.mass ? contact.ri : contact.rj
-      const velocity = body.angularVelocity.cross(offset).vadd(body.velocity)
-      const tangent = velocity.vsub(ni.scale(velocity.dot(ni)))
+      body.angularVelocity.cross(offset,velocity)
+      velocity.vadd(body.velocity,velocity)
+      velocity.addScaledVector(-velocity.dot(ni),ni,tangent)
       if ((body === leftEngine || body === rightEngine) && (plane.crashed || velocity.length() > 6)) {
         burning.add(body)
       }

@@ -137,7 +137,7 @@ export function atmosphere(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Persp
     const w = Math.max(1,innerWidth), h = Math.max(1,innerHeight)
     camera.aspect = w/h
     camera.updateProjectionMatrix()
-    const ratio = Math.min(devicePixelRatio,2,Math.sqrt((mobile ? 1050000 : 3100000)/(w*h)))
+    const ratio = Math.min(devicePixelRatio,1.5,Math.sqrt((mobile ? 1050000 : 3100000)/(w*h)))
     renderer.setPixelRatio(ratio)
     renderer.setSize(w,h,false)
     const size = renderer.getDrawingBufferSize(new T.Vector2())

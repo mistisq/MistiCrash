@@ -104,24 +104,42 @@ function skyline(scene:T.Scene) {
   ctx.font = 'bold 80px sans-serif'
   ctx.textAlign = 'center'
   ctx.fillText('H',64,93)
-  const pads = new T.InstancedMesh(new T.CircleGeometry(.5,32).rotateX(-Math.PI/2),
-    new T.MeshStandardMaterial({map:texture}),buildings.length)
-  const antennas = new T.InstancedMesh(new T.CylinderGeometry(.14,.48,1,6),roof,buildings.length)
-  const beacons = new T.InstancedMesh(new T.SphereGeometry(.65,8,6),
-    new T.MeshBasicMaterial({color:new T.Color(12,.07,.01)}),buildings.length)
-  pads.count = antennas.count = beacons.count = 0
-  buildings.forEach(({x,z,w,d,h,base},i)=>{
+  // Bound rooftop batches by district so a single visible antenna doesn't
+  // force the entire city into every camera and shadow pass.
+  const pad = new T.CircleGeometry(.5,20).rotateX(-Math.PI/2)
+  const paint = new T.MeshStandardMaterial({map:texture})
+  const mast = new T.CylinderGeometry(.14,.48,1,6)
+  const lens = new T.SphereGeometry(.65,6,4)
+  const light = new T.MeshBasicMaterial({color:new T.Color(12,.07,.01)})
+  const districts = Array.from({length:4},()=>[] as number[])
+  buildings.forEach(({x,z,h,base},i)=>{
     if (z>0 || (!base && h>105)) return
-    const top = base+h
-    if (i%4===0) {
-      const diameter = Math.min(w,d)*.8
-      pads.setMatrixAt(pads.count++,matrix.makeScale(diameter,1,diameter).setPosition(x,top+.1,z))
-    } else if (top>95) {
-      antennas.setMatrixAt(antennas.count++,matrix.makeScale(1,18,1).setPosition(x,top+9,z))
-      beacons.setMatrixAt(beacons.count++,matrix.makeTranslation(x,top+18,z))
-    }
+    const middle = city.step*city.blocks/2
+    districts[Number(x>city.x+middle)+2*Number(z>city.z+middle)].push(i)
   })
-  scene.add(pads,antennas,beacons)
+  for (const ids of districts) {
+    const pads = new T.InstancedMesh(pad,paint,ids.length)
+    const antennas = new T.InstancedMesh(mast,roof,ids.length)
+    const beacons = new T.InstancedMesh(lens,light,ids.length)
+    pads.count = antennas.count = beacons.count = 0
+    for (const i of ids) {
+      const {x,z,w,d,h,base} = buildings[i]
+      const top = base+h
+      if (i%4===0) {
+        const diameter = Math.min(w,d)*.8
+        pads.setMatrixAt(pads.count++,matrix.makeScale(diameter,1,diameter).setPosition(x,top+.1,z))
+      } else if (top>95) {
+        antennas.setMatrixAt(antennas.count++,matrix.makeScale(1,18,1).setPosition(x,top+9,z))
+        beacons.setMatrixAt(beacons.count++,matrix.makeTranslation(x,top+18,z))
+      }
+    }
+    for (const batch of [pads,antennas,beacons]) {
+      if (!batch.count) continue
+      batch.computeBoundingSphere()
+      batch.frustumCulled = true
+      scene.add(batch)
+    }
+  }
 }
 
 // Encode distance to the nearest dry heightfield sample for the surf shader.

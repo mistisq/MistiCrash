@@ -1,6 +1,6 @@
 import * as T from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { Heightfield, type ContactEquation } from 'cannon-es'
+import { flightCamera } from './scene/flightCamera'
+import { Vec3, Heightfield, type ContactEquation } from 'cannon-es'
 import { createAircraft } from './physics/aircraftBody'
 import { createWorld } from './physics/world'
 import { atmosphere, sunlight } from './scene/atmosphere'
@@ -31,15 +31,9 @@ function start() {
     })
   }
   let aircraft = spawnAircraft()
-  // Orbit in local space so aircraft motion and shake never feed back into input.
-  const view = camera.clone()
-  view.position.set(0,13,Math.max(44,43/camera.aspect))
-  const orbit = new OrbitControls(view,renderer.domElement)
-  orbit.enablePan = false
-  orbit.enableDamping = true
-  orbit.minDistance = 22
-  orbit.maxDistance = Math.max(140,view.position.length())
-  orbit.update()
+  const updateCamera = flightCamera(camera,renderer.domElement,meshes.fuselage,surface)
+  const local = new Vec3()
+  const nextRotation = new T.Quaternion()
 
   let impact = 0
   let vibrationTime = 0
@@ -69,7 +63,8 @@ function start() {
   const dt = 1/120
   let last = performance.now(), remaining = 0
   renderer.setAnimationLoop(now=>{
-    const elapsed = Math.min(.1,(now-last)/1000)
+    const seconds = Math.max(0,(now-last)/1000)
+    const elapsed = hud.paused ? 0 : Math.min(.1,seconds)*hud.timeScale
     last = now
     if (!hud.paused) {
       remaining += elapsed
@@ -82,21 +77,18 @@ function start() {
       effects.update(elapsed)
     }
     for (const part of parts) {
-      meshes[part].position.copy(aircraft.bodies[part].position)
-      meshes[part].quaternion.copy(aircraft.bodies[part].quaternion)
+      const mesh = meshes[part], body = aircraft.bodies[part]
+      // Interpolate between fixed steps for smooth quarter-speed playback.
+      mesh.position.copy(body.previousPosition).lerp(body.position,remaining/dt)
+      mesh.quaternion.copy(body.previousQuaternion).slerp(nextRotation.copy(body.quaternion),remaining/dt)
     }
-    updateDetails(hud.paused ? 0 : elapsed,aircraft,effects.burning)
+    updateDetails(elapsed,aircraft,effects.burning)
     const {position} = meshes.fuselage
     if (Math.max(Math.abs(position.x),Math.abs(position.z))>half-600 || position.y < -20) {
       hud.restart()
       return
     }
-    orbit.update()
-    camera.position.copy(position).add(view.position)
-    const floor = surface.getHeightAt(camera.position.x-ground.position.x,
-      ground.position.z-camera.position.z,true)
-    camera.position.y = Math.max(camera.position.y,floor+1)
-    camera.lookAt(position)
+    updateCamera(hud.cameraMode,seconds)
 
     if (!hud.paused) {
       vibrationTime += elapsed
@@ -107,11 +99,11 @@ function start() {
       camera.rotateY(shake * .7 * Math.sin(vibrationTime*107))
       impact *= Math.exp(-6*elapsed)
     }
-    const local = ground.pointToLocalFrame(aircraft.bodies.fuselage.position)
+    ground.pointToLocalFrame(aircraft.bodies.fuselage.position,local)
     forward.set(0,0,-1).applyQuaternion(meshes.fuselage.quaternion)
     hud.update(local.z - surface.getHeightAt(local.x,local.y,true),T.MathUtils.radToDeg(Math.atan2(forward.x,-forward.z)))
-    updateTerrain(hud.paused ? 0 : elapsed,position)
-    render(position,hud.paused ? 0 : elapsed)
+    updateTerrain(elapsed,position)
+    render(position,elapsed)
   })
 }
 
