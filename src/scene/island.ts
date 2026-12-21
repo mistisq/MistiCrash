@@ -1,5 +1,7 @@
 import * as T from 'three'
 
+import { city, landmarks } from './landmarks'
+
 export const seaLevel = -5
 
 // The skyline and airport share their footprints with the static colliders.
@@ -7,25 +9,20 @@ type Building = { x:number; z:number; w:number; d:number; h:number; color:number
 export const buildings: Building[] = []
 const rand = T.MathUtils.seededRandom
 rand(42)
-for (let row=0; row<10; row++) {
-  for (let col=0; col<10; col++) {
-    if (rand()<.16) continue
-    const x = -730 + col*73, z = -1040 + row*75
+for (let row=0; row<city.blocks; row++) {
+  for (let col=0; col<city.blocks; col++) {
+    if (rand()<.08) continue
+    const x = city.x + (col+.5)*city.step, z = city.z + (row+.5)*city.step
     const w = 30+rand()*28, d = 32+rand()*27
-    const h = 20 + rand()**2*124 + 93*Math.exp(-((col-6)**2+(row-5)**2)/6)
+    const h = 24 + rand()**3*192 + 212*Math.exp(-((col-8)**2+(row-6)**2)/10)
     const color = [0xa8c6d1,0x6896af,0xe2d3bc,0x9bb1ba,0x537595][Math.floor(rand()*5)]
     buildings.push({x,z,w,d,h,color,base:0})
     if (h>105) buildings.push({x,z,w:w*.64,d:d*.64,h:h*.16,color,base:h})
   }
 }
-for (const x of [-28,46,116]) {
-  buildings.push({x,z:-1040,w:46,d:48,h:x===-28?167:98,color:0x92b9cd,base:0})
+for (const z of [780,920,1060]) {
+  buildings.push({x:-304,z,w:110,d:108,h:28,color:0xd8e0e5,base:0})
 }
-for (const z of [120,230,340]) {
-  buildings.push({x:-202,z,w:74,d:86,h:21,color:0xd8e0e5,base:0})
-}
-buildings.push({x:-160,z:10,w:14,d:14,h:45,color:0xd5dce4,base:0},
-  {x:-160,z:10,w:24,d:24,h:9,color:0x42607d,base:45})
 
 function canvas(width:number,height:number) {
   const surface = document.createElement('canvas')
@@ -75,7 +72,7 @@ function facade(hangar:boolean) {
     for (let x=0;x<512;x+=128) ctx.fillRect(x,0,4,512)
   }
   return new T.MeshStandardMaterial({
-    map:texture,emissiveMap:emission.texture,emissive:0xffe3bb,emissiveIntensity:1.65,
+    map:texture,emissiveMap:emission.texture,emissive:0xffe3bb,emissiveIntensity:hangar ? 1.65 : .48,
     roughness:hangar ? .38 : .12,metalness:hangar ? .4 : .73,
   })
 }
@@ -107,24 +104,42 @@ function skyline(scene:T.Scene) {
   ctx.font = 'bold 80px sans-serif'
   ctx.textAlign = 'center'
   ctx.fillText('H',64,93)
-  const pads = new T.InstancedMesh(new T.CircleGeometry(.5,32).rotateX(-Math.PI/2),
-    new T.MeshStandardMaterial({map:texture}),buildings.length)
-  const antennas = new T.InstancedMesh(new T.CylinderGeometry(.14,.48,1,6),roof,buildings.length)
-  const beacons = new T.InstancedMesh(new T.SphereGeometry(.65,8,6),
-    new T.MeshBasicMaterial({color:new T.Color(12,.07,.01)}),buildings.length)
-  pads.count = antennas.count = beacons.count = 0
-  buildings.forEach(({x,z,w,d,h,base},i)=>{
+  // Bound rooftop batches by district so a single visible antenna doesn't
+  // force the entire city into every camera and shadow pass.
+  const pad = new T.CircleGeometry(.5,20).rotateX(-Math.PI/2)
+  const paint = new T.MeshStandardMaterial({map:texture})
+  const mast = new T.CylinderGeometry(.14,.48,1,6)
+  const lens = new T.SphereGeometry(.65,6,4)
+  const light = new T.MeshBasicMaterial({color:new T.Color(12,.07,.01)})
+  const districts = Array.from({length:4},()=>[] as number[])
+  buildings.forEach(({x,z,h,base},i)=>{
     if (z>0 || (!base && h>105)) return
-    const top = base+h
-    if (i%4===0) {
-      const diameter = Math.min(w,d)*.8
-      pads.setMatrixAt(pads.count++,matrix.makeScale(diameter,1,diameter).setPosition(x,top+.1,z))
-    } else if (top>95) {
-      antennas.setMatrixAt(antennas.count++,matrix.makeScale(1,18,1).setPosition(x,top+9,z))
-      beacons.setMatrixAt(beacons.count++,matrix.makeTranslation(x,top+18,z))
-    }
+    const middle = city.step*city.blocks/2
+    districts[Number(x>city.x+middle)+2*Number(z>city.z+middle)].push(i)
   })
-  scene.add(pads,antennas,beacons)
+  for (const ids of districts) {
+    const pads = new T.InstancedMesh(pad,paint,ids.length)
+    const antennas = new T.InstancedMesh(mast,roof,ids.length)
+    const beacons = new T.InstancedMesh(lens,light,ids.length)
+    pads.count = antennas.count = beacons.count = 0
+    for (const i of ids) {
+      const {x,z,w,d,h,base} = buildings[i]
+      const top = base+h
+      if (i%4===0) {
+        const diameter = Math.min(w,d)*.8
+        pads.setMatrixAt(pads.count++,matrix.makeScale(diameter,1,diameter).setPosition(x,top+.1,z))
+      } else if (top>95) {
+        antennas.setMatrixAt(antennas.count++,matrix.makeScale(1,18,1).setPosition(x,top+9,z))
+        beacons.setMatrixAt(beacons.count++,matrix.makeTranslation(x,top+18,z))
+      }
+    }
+    for (const batch of [pads,antennas,beacons]) {
+      if (!batch.count) continue
+      batch.computeBoundingSphere()
+      batch.frustumCulled = true
+      scene.add(batch)
+    }
+  }
 }
 
 // Encode distance to the nearest dry heightfield sample for the surf shader.
@@ -146,8 +161,9 @@ function coastline(heights:number[][]) {
 
 export function island(scene:T.Scene,heights:number[][],spacing:number,sunlight:T.Vector3) {
   skyline(scene)
+  landmarks(scene)
   const time = {value:0}
-  const ocean = new T.Mesh(new T.PlaneGeometry(12000,12000,96,96).rotateX(-Math.PI/2),
+  const ocean = new T.Mesh(new T.PlaneGeometry(48000,48000,32,32).rotateX(-Math.PI/2),
     new T.ShaderMaterial({
       uniforms:{time,coast:{value:coastline(heights)},span:{value:heights.length*spacing},
         horizon:{value:scene.fog?.color},sunlight:{value:sunlight}},
@@ -178,12 +194,13 @@ export function island(scene:T.Scene,heights:number[][],spacing:number,sunlight:
           float shore = texture2D(coast,vec2(.5)+vec2(p.x,-p.y)/span).r;
           float edge = shore+.023*wave+.018*sin(time*1.6+p.y*.23);
           float foam = smoothstep(.69,.78,edge) + .3*smoothstep(.55,.94,sin(edge*110.-time*2.))*smoothstep(.43,.72,edge);
+          foam *= 1.-smoothstep(2500.,6300.,dist);
           float fresnel = pow(1.-clamp(view.y/dist,0.,1.),5.);
           vec3 color = mix(vec3(.008,.135,.21),vec3(.02,.45,.43),shore);
           color = mix(color,vec3(.39,.57,.69),fresnel*.72);
           color += wave*.036 + vec3(.93,.95,.87)*foam;
           color += vec3(1.,.6,.23)*(.4*pow(glint,14.)+3.7*pow(glint,280.));
-          color = mix(color,horizon,1.-exp(-.00000041*dist*dist));
+          color = mix(color,horizon,1.-exp(-.0000000256*dist*dist));
           gl_FragColor = vec4(color,1.);
           #include <colorspace_fragment>
         }`,

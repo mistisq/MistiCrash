@@ -1,22 +1,48 @@
+import { fleet, wingCenter, cargoPodOffset, type Model } from '../types/fleet'
 import { Body, Box, Material, Sphere, LockConstraint, Vec3, type ContactEquation, type World } from 'cannon-es'
-import { axleY, gearMounts, wheelRadius, parts, type Controls, type Failure, type Part, type Vector } from '../types'
+import { axleY as designAxle, wheelRadius as designWheel, parts, type Controls, type Failure, type Part, type Vector } from '../types'
+
+export type SkinImpact = { point: Vec3; inward: Vec3; speed: number }
 
 type Section = { offset: Vector; size: Vector; mass: number; parent?: Part }
-const sections: Record<Part, Section> = {
-  fuselage: { offset: [0,0,0], size: [3.8,3.8,32], mass: 24 },
-  leftWing: { offset: [-10,0,1], size: [16,.65,4], mass: 5, parent: 'fuselage' },
-  rightWing: { offset: [10,0,1], size: [16,.65,4], mass: 5, parent: 'fuselage' },
-  tail: { offset: [0,2,14], size: [3,6,5], mass: 4, parent: 'fuselage' },
-  leftEngine: { offset: [-7,-1.8,-2], size: [2.5,2.5,4], mass: 3, parent: 'leftWing' },
-  rightEngine: { offset: [7,-1.8,-2], size: [2.5,2.5,4], mass: 3, parent: 'rightWing' },
+function layout(model:Model):Record<Part,Section> {
+  const {radius,span,wingY,wingZ,engine,engineSize} = fleet[model]
+  const width = model==='airliner' ? 3.8 : radius*2
+  const chord = {airliner:4,fighter:7,cargo:5.5,business:4,bush:5.4}[model]
+  function wing(side:number):Section {
+    return {offset:[side*wingCenter(model),wingY,wingZ],size:[span-radius,.65,chord],mass:5,parent:'fuselage'}
+  }
+  function power(side:number):Section {
+    if (model==='bush' && side<0) {
+      // A bird strike can shear the propeller off the single nose engine.
+      return {offset:[0,-.18,-16.85],size:[6.6,6.6,.48],mass:.55,parent:'fuselage'}
+    }
+    const underWing = model==='airliner' || model==='cargo'
+    return {offset:[side*engine[0],engine[1],engine[2]],size:engineSize,mass:3,
+      parent:underWing ? (side<0 ? 'leftWing' : 'rightWing') : 'fuselage'}
+  }
+  return {
+    fuselage:{offset:[0,0,0],size:[width,width,model==='bush' ? 24 : 32],mass:24},
+    leftWing:wing(-1),rightWing:wing(1),
+    tail:{offset:[0,2,14],size:[3,model==='cargo' ? 9 : 6,5],mass:4,parent:'fuselage'},
+    leftEngine:power(-1),rightEngine:power(1),
+  }
 }
 
-export function createAircraft(world: World, burst: (body: Body) => void) {
+export function createAircraft(world:World, burst:(body:Body)=>void, model:Model='airliner') {
+  const design = fleet[model]
+  const {scale,cruise} = design
+  const sections = layout(model)
+  const gearMounts = design.mounts.map(([x,y,z])=>[x*scale,y*scale,z*scale])
+  const axleY = designAxle*scale, wheelRadius = designWheel*scale
   const bodies = {} as Record<Part, Body>
   const joints = new Map<Part, LockConstraint>()
   const impacts = new Set<Part>()
+  const skinImpacts = new Map<Part, SkinImpact[]>()
+  const bodyParts = new Map<Body, Part>()
+  let scrapeTime = 0
   const active = new Set<Failure>()
-  let thrust = .4
+  let thrust = (cruise-design.idle)/(design.max-design.idle)
   let fireTime = 0, charges = 2, discharge = 0
   let fuel = 100, dumping = false, tankDamage = false
   let flapTarget = 0, flaps = 0, airbrake = false, spoilers = 0
@@ -35,15 +61,54 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
   const acceleration = new Vec3()
   const upAxis = new Vec3(0,1,0)
 
+  // Contact offsets and normals are world-oriented. Snapshot them before
+  // Cannon recycles the equation or the section spins away from the joint.
+  function recordImpact(part: Part, contact: ContactEquation, speed: number, wheel = -1) {
+    const body = bodies[part]
+    const first = contact.bi === body
+    if ((first ? contact.bj : contact.bi).mass || speed < .8) return
+    const point = body.vectorToLocalFrame(first ? contact.ri : contact.rj)
+    const inward = body.vectorToLocalFrame(contact.ni)
+    if (first) inward.negate(inward)
+    // A failed strut transfers the strike to its bay. Wheel contacts are
+    // reported on the core even when the bay belongs to a wing.
+    if (wheel >= 0) {
+      const [x,y,z] = gearMounts[wheel]
+      if (model==='airliner' || model==='business' || model==='fighter') {
+        part = x < 0 ? 'leftWing' : x > 0 ? 'rightWing' : 'fuselage'
+      }
+      const [dx,dy,dz] = sections[part].offset
+      point.set(x-dx*scale,y-dy*scale,z-dz*scale)
+    }
+    point.scale(1/scale,point)
+    const hits = skinImpacts.get(part) ?? []
+    // Spread the budget across the contact patch instead of using the first
+    // few adjacent triangles from a heightfield.
+    const spacing = part === 'fuselage' ? 5 : part.endsWith('Wing') ? 3 : 1.6
+    const nearby = hits.find(hit=>hit.point.distanceSquared(point) < spacing*spacing
+      && hit.inward.dot(inward) > .8)
+    if (nearby) {
+      if (nearby.speed < speed) Object.assign(nearby,{point,inward,speed})
+    } else if (hits.length < 8) hits.push({point,inward,speed})
+    skinImpacts.set(part,hits)
+  }
+
   for (const part of parts) {
     const { offset, size, mass, parent } = sections[part]
     const body = new Body({
       collisionFilterGroup: 2,
-      mass, position: new Vec3(offset[0], 64 + offset[1], 840 + offset[2]),
-      velocity: new Vec3(0, 0, -68), linearDamping: 0,
-      shape: new Box(new Vec3(...size).scale(.5)),
+      // Close-mounted pods and propeller overlap their own airframe.
+      collisionFilterMask:model==='airliner' ? -1 : 1,
+      mass:mass*design.mass, position:new Vec3(offset[0]*scale,64+offset[1]*scale,2800+offset[2]*scale),
+      velocity: new Vec3(0, 0, -cruise), linearDamping: 0,
+      shape: new Box(new Vec3(...size).scale(.5*scale)),
     })
+    if (model==='cargo' && part.endsWith('Engine')) {
+      const [x,y,z] = cargoPodOffset
+      body.addShape(new Box(new Vec3(...size).scale(.5*scale)),new Vec3(Math.sign(offset[0])*x,y,z).scale(scale))
+    }
     bodies[part] = body
+    bodyParts.set(body,part)
     world.addBody(body)
     if (parent) {
       const joint = new LockConstraint(bodies[parent], body)
@@ -52,15 +117,18 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
       world.addConstraint(joint)
     }
     body.addEventListener('collide', ({ contact }: { contact: ContactEquation }) => {
-      if (!connected(part)) return
       const impact = Math.abs(contact.getImpactVelocityAlongNormal())
-      if (part === 'fuselage' && wheels.some(w=>contact.si===w || contact.sj===w)) {
+      const wheel = part === 'fuselage' ? wheels.findIndex(w=>contact.si===w || contact.sj===w) : -1
+      if (wheel >= 0) {
         if (impact > 5) {
+          recordImpact(part,contact,impact,wheel)
           snapPending = true
           impacts.add(part)
         }
         return
       }
+      recordImpact(part,contact,impact)
+      if (!connected(part)) return
       if (impact > 6 || (body.velocity.length() > 35 && impact > 1)) impacts.add(part)
     })
   }
@@ -86,7 +154,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     if (gear === 1) for (const wheel of wheels) core.removeShape(wheel)
     if (gear > 0) for (const [x,,z] of gearMounts) {
       const wheel = new Body({
-        mass:.6, shape:new Sphere(wheelRadius), collisionFilterGroup:2, collisionFilterMask:1,
+        mass:.6*design.mass, shape:new Sphere(wheelRadius), collisionFilterGroup:2, collisionFilterMask:1,
         position:core.pointToWorldFrame(new Vec3(x,axleY,z)), quaternion:core.quaternion,
         velocity:core.velocity.vadd(new Vec3(x,-3,0)),angularVelocity:new Vec3(6,x,3),
       })
@@ -107,6 +175,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     if (!joint) return
     world.removeConstraint(joint)
     joints.delete(part)
+    if (model==='bush' && part==='rightEngine') detach('leftEngine')
     if (part === 'leftWing' || part === 'rightWing' || part === 'tail') {
       active.add('Hydraulic Failure')
       autoLevel = false
@@ -196,7 +265,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
       active.delete('Engine Fire')
     }
     const core = bodies.fuselage
-    const mass = sections.fuselage.mass - fuelMass*(1-fuel/100)
+    const mass = (sections.fuselage.mass - fuelMass*(1-fuel/100))*design.mass
     if (Math.abs(core.mass-mass) >= .01 || (!fuel && core.mass !== mass)) {
       core.mass = mass
       core.updateMassProperties()
@@ -221,28 +290,29 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     const right = q.vmult(new Vec3(1, 0, 0))
     const up = q.vmult(new Vec3(0, 1, 0))
     const airspeed = Math.max(0, core.velocity.dot(forward))
-    const pressure = (airspeed / 68) ** 2
+    const pressure = (airspeed / cruise) ** 2
     const left = Number(connected('leftWing'))
     const rightWing = Number(connected('rightWing'))
     const area = (left + rightWing) / 2
     const tail = connected('tail')
     const port = Number(connected('leftEngine'))
     const starboard = Math.max(0, 1 - fireTime / 2) * Number(connected('rightEngine'))
-    const asymmetry = (starboard - port) * (.3 + thrust)
+    const power = model==='bush' ? 2*port*starboard : port+starboard
+    const asymmetry = model==='bush' ? 0 : (starboard - port) * (.3 + thrust)
 
     // Trim against vertical airflow, with a pressure-limited lift ceiling.
     const braking = gear === 1 && wheelContact > 0 && airbrake
     const flap = flaps/30
     const trim = 9.81 + 1.4*flap - 2*core.velocity.dot(up)
-    const lift = area*Math.max(-8,Math.min(22*pressure*liftFactor(),
+    const lift = area*Math.max(-8,Math.min(design.lift*pressure*liftFactor(),
       trim*(1-spoilers*(braking ? .94 : .55))))
-    const targetSpeed = 28 + 50*thrust*(port+starboard)
+    const targetSpeed = design.idle + (design.max-design.idle)*thrust*power/2
     const drag = pressure*(2.6*flap + 12*spoilers)
-    let drive = fuel ? (targetSpeed-airspeed)*.55 : -2.6*pressure
+    let drive = fuel ? (targetSpeed-airspeed)*design.acceleration : -2.6*pressure
     drive = (drive-drag)/wingLoading()
     if (braking) {
       // Weight on wheels enables braking. Fade reverse thrust below taxi speeds.
-      const reverse = fuel ? 1.65*(port+starboard)*Math.min(1,airspeed/20) : 0
+      const reverse = fuel ? 1.65*power*Math.min(1,airspeed/20) : 0
       drive = -Math.min(airspeed/dt,4.8+reverse+drag*.25)
     }
     const acceleration = up.scale(lift)
@@ -250,14 +320,14 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     acceleration.addScaledVector(drive,forward,acceleration)
 
     const pitchCommand = autoLevel ? -1.65*Math.asin(Math.max(-1,Math.min(1,forward.y))) :
-      tail ? input.pitch*.58-forward.y*.55 : input.pitch*.12-forward.y*.48
+      tail ? input.pitch*design.pitch-forward.y*.55 : input.pitch*.12-forward.y*.48
     const pitch = active.has('Nose Dive') ? -.95-forward.y*1.05 :
       hydraulic*pitchCommand - (tail ? 0 : .36)
-    const bank = autoLevel ? 1.85*Math.atan2(right.y,up.y) : input.roll*1.15+right.y*.95
+    const bank = autoLevel ? 1.85*Math.atan2(right.y,up.y) : input.roll*design.roll+right.y*.95
     const roll = (rightWing-left)*Math.min(1.6,pressure)*1.55 + asymmetry*.32 - area*bank*hydraulic
     const rotation = q.vmult(new Vec3(pitch, asymmetry*.22, roll))
     rotation.y += right.y*.55*area
-    core.angularVelocity.lerp(rotation,1-Math.exp(-5*hydraulic*dt),rotation)
+    core.angularVelocity.lerp(rotation,1-Math.exp(-design.response*hydraulic*dt),rotation)
     for (const part of parts) {
       if (!connected(part)) continue
       const body = bodies[part]
@@ -272,6 +342,19 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     if (!crashed) fly(input, dt)
     acceleration.copy(core.velocity)
     world.step(dt)
+    // The collide event only fires on first contact. Sample fast skids
+    // separately, including detached sections, without scoring wheel roll.
+    scrapeTime += dt
+    if (scrapeTime >= .16) {
+      scrapeTime = 0
+      for (const contact of world.contacts) {
+        const body = contact.bi.mass ? contact.bi : contact.bj
+        const part = bodyParts.get(body)
+        if (!part || wheels.some(w=>contact.si===w || contact.sj===w)) continue
+        const speed = body.velocity.length()
+        if (speed > 8) recordImpact(part,contact,Math.min(4,speed*.1))
+      }
+    }
     // A short grace period bridges intermittent rolling contacts between steps.
     wheelContact = Math.max(0,wheelContact-dt)
     if (gear === 1 && world.contacts.some(c=>wheels.some(w=>c.si===w || c.sj===w))) {
@@ -304,7 +387,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     for (const body of Object.values(bodies)) world.removeBody(body)
   }
   return {
-    bodies, step, dispose, trigger, canTrigger, toggleGear, looseGear,
+    model, bodies, step, dispose, trigger, canTrigger, toggleGear, looseGear, connected, skinImpacts,
     cycleFlaps() { if (!crashed) flapTarget = (flapTarget+15)%45 },
     toggleAirbrake() { if (!crashed) airbrake = !airbrake },
     toggleDump() { if (!crashed && fuel) dumping = !dumping },
@@ -316,7 +399,7 @@ export function createAircraft(world: World, burst: (body: Body) => void) {
     get spoilers() { return spoilers },
     get surfacesMoving() { return !crashed && (flaps !== flapTarget || spoilers !== Number(airbrake)) },
     get onGround() { return gear === 1 && wheelContact > 0 },
-    get stallSpeed() { return 68*Math.sqrt(9.81/(22*liftFactor())) },
+    get stallSpeed() { return cruise*Math.sqrt(9.81/(design.lift*liftFactor())) },
     get fuel() { return fuel },
     get dumping() { return !crashed && dumping },
     get leftLeak() { return !crashed && fuel > 0 && !connected('leftWing') },

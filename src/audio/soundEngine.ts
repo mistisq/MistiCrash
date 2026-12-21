@@ -39,7 +39,14 @@ function graph(ctx:AudioContext) {
   turbine.connect(jet)
   const whine = tone(130,turbine)
   const servo = tone(340,motor,'triangle')
-  tone(850,warning)
+  const alarmTone = tone(850,warning)
+  let cents = 0
+  function slowMotion(enabled:boolean) {
+    cents = enabled ? -300 : 0
+    for (const source of [roar,whine,servo,alarmTone]) {
+      source.detune.setTargetAtTime(cents,ctx.currentTime,.06)
+    }
+  }
   let lastBoom = -1
   function impact() {
     const now = ctx.currentTime
@@ -49,10 +56,12 @@ function graph(ctx:AudioContext) {
     envelope.gain.exponentialRampToValueAtTime(.001,now+1.1)
     const hit = ctx.createBufferSource()
     hit.buffer = noise
+    hit.detune.value = cents
     hit.connect(envelope)
     hit.start(now,0,.45)
     for (const hz of [102,443,713]) {
       const note = tone(hz,envelope,'triangle')
+      note.detune.value = cents
       note.frequency.exponentialRampToValueAtTime(hz<200 ? 28 : hz*.75,now+.4)
       note.stop(now+1.1)
     }
@@ -70,23 +79,28 @@ function graph(ctx:AudioContext) {
     warning.gain.setTargetAtTime(alarm && now%.74<.21 ? .24 : 0,now,.012)
   }
   function silence() { master.gain.setTargetAtTime(0,ctx.currentTime,.012) }
-  return { mix,impact,silence }
+  return { mix,impact,silence,slowMotion }
 }
 
 export function soundEngine() {
   let ctx:AudioContext | undefined
   let audio:ReturnType<typeof graph> | undefined
-  let muted = false
+  let muted = false, slow = false
   function unlock() {
     if (!window.AudioContext || muted) return
     if (!ctx) {
       ctx = new AudioContext()
       audio = graph(ctx)
+      audio.slowMotion(slow)
     }
     if (ctx.state === 'suspended') void ctx.resume().catch(()=>{})
   }
   return {
     unlock,
+    slowMotion(enabled:boolean) {
+      slow = enabled
+      audio?.slowMotion(enabled)
+    },
     silence() { audio?.silence() },
     toggle() {
       muted = !muted

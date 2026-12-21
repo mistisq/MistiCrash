@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { fractureFace } from './structure'
 import { axleY,gearMounts,wheelRadius } from '../types'
 
 function skin() {
@@ -87,24 +88,39 @@ export function airframe() {
     [-18,.02],[-17.8,.55],[-17.15,1.03],[-15.6,1.65],[-13,1.98],[-10,2],
     [7,2],[10,1.93],[12,1.67],[15,.84],[16.85,.23],[17,.01],
   ].map(([z,r])=>new T.Vector2(r,z)))
-  const body = new T.LatheGeometry(profile.getPoints(88),80)
-  const {position,uv} = body.attributes
-  for (let i=0;i<position.count;i++) {
-    const z = position.getY(i)
-    uv.setXY(i,(z+18)/35,uv.getX(i))
-    const curve = .92*T.MathUtils.smoothstep(z,9,17)-.32*T.MathUtils.smoothstep(-z,14,18)
-    position.setZ(i,position.getZ(i)-curve)
+  // Sample by distance to keep long cylindrical sections dense enough to dent.
+  const stations = profile.getSpacedPoints(176)
+  const cut = stations.findIndex(p=>p.y>=11.4)
+  const segments = 96
+  function shell(points:T.Vector2[]) {
+    const body = new T.LatheGeometry(points,segments)
+    const {position,uv} = body.attributes
+    for (let i=0;i<position.count;i++) {
+      const z = position.getY(i)
+      uv.setXY(i,(z+18)/35,uv.getX(i))
+      const curve = .92*T.MathUtils.smoothstep(z,9,17)-.32*T.MathUtils.smoothstep(-z,14,18)
+      position.setZ(i,position.getZ(i)-curve)
+    }
+    body.rotateX(Math.PI/2)
+    body.computeVertexNormals()
+    return body
   }
-  body.computeVertexNormals()
-  body.rotateX(Math.PI/2)
+  const body = shell(stations.slice(0,cut+1))
+  const aft = shell(stations.slice(cut)).translate(0,-2,-14)
+  const rim = Array.from({length:segments},(_,i)=>
+    new T.Vector3().fromBufferAttribute(body.attributes.position,i*(cut+1)+cut))
+  const bulkhead = fractureFace(rim,new T.Vector3(0,0,-1),.9)
+  const tailFrame = fractureFace(rim.map(v=>v.add(new T.Vector3(0,-2,-14))),new T.Vector3(0,0,1),.8)
   const paint = new T.MeshStandardMaterial({
     ...skin(),roughness:.29,metalness:.22,emissive:0xffd49c,emissiveIntensity:2.1,
   })
   const hull = new T.Mesh(body,paint)
-  // Project six swept windshield panes onto the nose, with narrow painted frames.
+  const cone = new T.Mesh(aft,paint.clone())
+  const trim = new T.MeshStandardMaterial({color:0x798a96,metalness:.69,roughness:.28})
   const glass = new T.MeshStandardMaterial({color:0x123044,metalness:.77,roughness:.085,envMapIntensity:1.45})
   for (let i=0;i<6;i++) {
-    const pane = new T.PlaneGeometry(1,1,10,5)
+    const cols = 14, rows = 8, stride = cols+1
+    const pane = new T.PlaneGeometry(1,1,cols,rows)
     const vertices = pane.attributes.position
     for (let j=0;j<vertices.count;j++) {
       const angle = (i-2.5-vertices.getX(j)*.94)*.43
@@ -114,13 +130,21 @@ export function airframe() {
       vertices.setXYZ(j,(r+.025)*Math.sin(angle),(r+.025)*Math.cos(angle)-offset,z)
     }
     pane.computeVertexNormals()
-    const window = new T.Mesh(pane,glass)
-    hull.add(window)
+    const border:T.Vector3[] = []
+    function corner(index:number) {
+      border.push(new T.Vector3().fromBufferAttribute(vertices,index))
+    }
+    for (let j=0;j<cols;j++) corner(j)
+    for (let j=0;j<rows;j++) corner(cols+j*stride)
+    for (let j=0;j<cols;j++) corner(vertices.count-1-j)
+    for (let j=rows;j>0;j--) corner(j*stride)
+    const frame = new T.TubeGeometry(new T.CatmullRomCurve3(border,true),88,.029,8,true)
+    hull.add(new T.Mesh(pane,glass.clone()),new T.Mesh(frame,trim.clone()))
   }
-  return hull
+  return { hull,cone,bulkhead,tailFrame }
 }
 
-export function landingGear(scene:T.Scene) {
+export function landingGear(scene:T.Scene,mounts=gearMounts,scale=1) {
   const rubber = new T.MeshStandardMaterial({color:0x15191e,roughness:.84})
   const chrome = new T.MeshStandardMaterial({color:0xdce3e8,metalness:.89,roughness:.19})
   const steel = new T.MeshStandardMaterial({color:0x78828c,metalness:.6,roughness:.36})
@@ -129,8 +153,9 @@ export function landingGear(scene:T.Scene) {
   const rim = new T.CylinderGeometry(.28,.36,.4,24).rotateZ(Math.PI/2)
   const hub = new T.CylinderGeometry(.14,.14,.46,12).rotateZ(Math.PI/2)
   const up = new T.Vector3(0,1,0)
-  return gearMounts.map(([x,y,z])=>{
+  return mounts.map(([x,y,z])=>{
     const leg = new T.Group()
+    leg.scale.setScalar(scale)
     scene.add(leg)
     const length = y-axleY
     function piece(geo:T.BufferGeometry,mat:T.Material,pos:T.Vector3) {
@@ -152,7 +177,7 @@ export function landingGear(scene:T.Scene) {
     rod(top.clone().multiplyScalar(.42),top,.213,steel)
     rod(new T.Vector3(0,.26,0),knee,.055,steel)
     rod(knee,top.clone().multiplyScalar(.49),.06,chrome)
-    rod(top.clone().multiplyScalar(.52),new T.Vector3(-x*.29,length,.65),.083,steel)
+    rod(top.clone().multiplyScalar(.52),new T.Vector3(-x*.15,length,x ? -.42 : .65),.083,steel)
     rod(new T.Vector3(-.45,0,0),new T.Vector3(.45,0,0),.13,steel)
     for (const side of [-1,1]) {
       const center = new T.Vector3(side*.44,0,0)
@@ -168,6 +193,6 @@ export function landingGear(scene:T.Scene) {
       leg.add(spot,spot.target)
       piece(new T.SphereGeometry(.14,12,8),lamp,spot.position)
     }
-    return {leg,length,pivot:new T.Vector3(x,y,z),spot}
+    return {leg,length:length*scale,pivot:new T.Vector3(x,y,z).multiplyScalar(scale),spot}
   })
 }

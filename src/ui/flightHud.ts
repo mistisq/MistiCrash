@@ -1,6 +1,8 @@
+import { fleet, models, type Model } from '../types/fleet'
 import type { createAircraft } from '../physics/aircraftBody'
 import { failures, type Controls } from '../types'
 import type { soundEngine } from '../audio/soundEngine'
+import { cameraModes } from '../scene/flightCamera'
 import './style.css'
 
 const paths = {
@@ -15,76 +17,87 @@ const paths = {
   bird:'M2 6q8 1 10 7 2-7 10-7l-5 6-5 6-5-6z',
   blast:'M3 3l7 4 4-5 1 7 7-2-4 6 4 5-8-1-3 5-2-6-7 1 5-6z',
   hydraulic:'M12 2C9 7 5 10 5 15a7 7 0 1 0 14 0c0-5-4-8-7-13z M9 15q0 3 3 3',
-  flaps:'M2 12l13-4 6 2-6 2H2z M15 13l6 5',
-  brake:'M2 16h20M6 14l8-9m-2 9 8-9',
-  ap:'M2 12h7l3-7 3 7h7M6 17h12',
-  extinguisher:'M8 10q4-6 8 0v11H8zM12 7V4h6M12 4 8 2M8 12h8M5 16v-6q0-5 6-5',
   dive:'M4 4l15 15M10 19h9v-9M3 11l8-8',
 }
 function icon(name:keyof typeof paths) {
   return `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`
 }
 const errorIcons = ['fire','wing','tail','gear','bird','blast','dive','hydraulic'] as const
-function gauge(name:string,unit:string) {
-  return `<div class="gauge">
-    <svg viewBox="0 0 112 72" aria-hidden="true">
-      <path d="M8 60a48 48 0 0 1 96 0" class="track"/>
-      <path d="M8 60a48 48 0 0 1 96 0" class="reading" pathLength="100"/>
-      <path d="M15 60a41 41 0 0 1 82 0" pathLength="100" stroke-dasharray="1 4"/>
-    </svg>
-    <output aria-label="${name}"></output><small>${unit}</small><div>${name}</div>
-  </div>`
+function instrument(label:string,unit:string) {
+  return `<div><small>${label} <em>${unit}</em></small><output aria-label="${label} ${unit}"></output></div>`
 }
 
-
-export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof createAircraft>, sound: ReturnType<typeof soundEngine>) {
+export function flightHud(reset: (model?:Model) => void, aircraft: () => ReturnType<typeof createAircraft>, sound: ReturnType<typeof soundEngine>) {
   const root = document.querySelector('main')!
   root.innerHTML = `
     <header>
-      <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M14 11V5Q16 -3 18 5V11L30 19V22L18 18V26L23 29V31L16 30L9 31V29L14 26V18L2 22V19Z"/></svg>
-      <div><strong>Misti<span>Crash</span></strong><aside><b>Pacific Island</b><span> / RWY 36</span></aside></div></div>
+      <details>
+        <summary>${icon('alert')} ERRORS <span>[0]</span></summary>
+        <div class="drawer">
+          ${failures.map((name,i) => `<button>${icon(errorIcons[i])}${name}<span>OK</span></button>`).join('')}
+        </div>
+      </details>
+      <section aria-label="Flight instruments">
+        ${instrument('IAS','KT')}${instrument('ALT','FT')}${instrument('V/S','FPM')}
+        ${instrument('G-LOAD','')}${instrument('FUEL','')}${instrument('HDG','')}
+      </section>
       <div class="actions">
+        <label class="aircraft">Aircraft
+          <select aria-label="Aircraft">
+            ${models.map(id=>`<option value="${id}">${fleet[id].name}</option>`).join('')}
+          </select>
+        </label>
+        <button id="cam" title="Cycle camera">CAM</button>
+        <button id="slow" aria-pressed="false" title="Quarter speed">SLO-MO</button>
         <button id="mute" aria-label="Mute sound" aria-pressed="false" title="Mute (M)">${icon('sound')}</button>
         <button id="reset" aria-label="Reset" title="Reset (R)">${icon('reset')}</button>
         <button id="pause" title="Play or pause (P)">Start flight</button>
       </div>
     </header>
-    <div class="compass" aria-label="Heading"><div class="tape"></div><span></span></div>
     <div class="alerts" role="alert" aria-atomic="true">
-      <span hidden>PULL UP</span><span hidden>STALL</span><span hidden>SINK RATE</span>
+      <span hidden></span><span hidden>PULL UP</span><span hidden>STALL</span><span hidden>SINK RATE</span>
     </div>
-    <details>
-      <summary>${icon('alert')} Errors</summary>
-      ${failures.map((name,i) => `<button>${icon(errorIcons[i])}${name}</button>`).join('')}
-    </details>
-    <div class="pad" role="group" aria-label="Flight controls">
-      <button data-key="ArrowDown" aria-label="Pitch up"></button>
-      <button data-key="ArrowLeft" aria-label="Roll left"></button>
-      <button data-key="ArrowRight" aria-label="Roll right"></button>
-      <button data-key="ArrowUp" aria-label="Pitch down"></button>
-    </div>
-    <label class="thrust"><div>Thrust <span>40%</span></div>
-      <input type="range" min="0" max="100" value="40" aria-label="Thrust">
-      <nav><kbd>W</kbd> <kbd>S</kbd> Power</nav>
+    <label class="thrust">
+      THR <span>40%</span>
+      <input type="range" min="0" max="100" step="1" value="40" aria-label="Thrust" aria-orientation="vertical">
+      <kbd>W / S</kbd>
     </label>
-    <section aria-label="Flight instruments">
-      ${gauge('Airspeed','KT')}${gauge('Altitude','FT')}${gauge('G-Force','G')}
-    </section>
-    <div class="systems" role="group" aria-label="Aircraft systems">
-      <div class="fuel"><span>Fuel</span><meter min="0" max="100" value="100" aria-label="Fuel remaining"></meter><span>100%</span></div>
-      <button id="flaps" title="Cycle flaps (F)">${icon('flaps')}Flaps <span>0°</span></button>
-      <button id="brake" title="Airbrake and runway braking (B)">${icon('brake')}Airbrake <span>OFF</span></button>
-      <button id="dump" title="Fuel dump (D)">${icon('hydraulic')}Fuel Dump <span>OFF</span></button>
-      <button id="extinguish" title="Fire extinguisher (E)" aria-label="Fire Extinguisher">${icon('extinguisher')}Extinguisher <span>2</span></button>
-      <button id="ap" title="Auto-Level (A)" aria-label="Auto-Level">${icon('ap')}AP <span>OFF</span></button>
-    </div>
-    <div class="utilities">
-      <button id="gear" title="Landing gear (G)">${icon('gear')} Gear <span>UP</span><kbd>G</kbd></button>
-      <nav><kbd>↑ ↓</kbd> Pitch <kbd>← →</kbd> Bank</nav>
+    <div class="controls">
+      <div class="systems" role="group" aria-label="Aircraft systems">
+        <button id="gear" title="Landing gear (G)">Gear <span>UP</span></button>
+        <button id="flaps" title="Cycle flaps (F)">Flaps <span>0°</span></button>
+        <button id="brake" title="Airbrake and runway braking (B)">Brake <span>OFF</span></button>
+        <button id="extinguish" title="Fire extinguisher (E)" aria-label="Fire Extinguisher">Ext <span>2</span></button>
+        <button id="dump" title="Fuel dump (D)">Dump <span>OFF</span></button>
+        <button id="ap" title="Auto-Level (A)" aria-label="Auto-Level">AP <span>OFF</span></button>
+      </div>
+      <div class="pad" role="group" aria-label="Flight controls">
+        <button data-key="ArrowDown" aria-label="Pitch up"></button>
+        <button data-key="ArrowLeft" aria-label="Roll left"></button>
+        <button data-key="ArrowRight" aria-label="Roll right"></button>
+        <button data-key="ArrowUp" aria-label="Pitch down"></button>
+      </div>
     </div>`
-  const fuel = root.querySelector('meter')!
-  const fuelText = root.querySelector('.fuel span:last-child')!
-  const [flaps,brake,dump,extinguisher,ap] = root.querySelectorAll<HTMLButtonElement>('.systems button')
+  const system = (id:string)=>root.querySelector<HTMLButtonElement>('#'+id)!
+  const cam = system('cam'), slow = system('slow')
+  let mode = 0, timeScale = 1
+  function cameraLabel() {
+    cam.title = 'Cycle camera · '+cameraModes[mode]
+    cam.setAttribute('aria-label',cam.title)
+    cam.classList.toggle('selected',mode!==0)
+  }
+  cameraLabel()
+  cam.onclick = ()=>{
+    mode = (mode+1)%cameraModes.length
+    cameraLabel()
+  }
+  slow.onclick = ()=>{
+    timeScale = timeScale===1 ? .25 : 1
+    slow.setAttribute('aria-pressed',String(timeScale!==1))
+    sound.slowMotion(timeScale!==1)
+  }
+  const flaps = system('flaps'), brake = system('brake'), dump = system('dump')
+  const extinguisher = system('extinguish'), ap = system('ap')
   const shortcuts = new Map([['KeyF',flaps],['KeyB',brake],['KeyD',dump],['KeyE',extinguisher],['KeyA',ap]])
   function bind(button:HTMLButtonElement,action:(plane:ReturnType<typeof createAircraft>)=>void) {
     button.onclick = ()=>{
@@ -100,14 +113,6 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
   const gear = root.querySelector<HTMLButtonElement>('#gear')!
   const gearState = gear.querySelector('span')!
   const mute = root.querySelector<HTMLButtonElement>('#mute')!
-  const heading = root.querySelector('.compass span')!
-  const tape = root.querySelector<HTMLElement>('.tape')!
-  const bearings = Array.from({length:9},()=>{
-    const mark = document.createElement('div')
-    tape.append(mark)
-    return mark
-  })
-  const arcs = root.querySelectorAll<SVGPathElement>('.reading')
   window.addEventListener('pointerdown',sound.unlock)
   mute.onclick = ()=>{
     const muted = sound.toggle()
@@ -120,16 +125,15 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
     aircraft().toggleGear()
   }
   const pause = root.querySelector<HTMLButtonElement>('#pause')!
-  const status = root.querySelector('b')!
-  const [pullUp, stall, sinkRate] = root.querySelectorAll<HTMLElement>('.alerts span')
-  const values = root.querySelectorAll('output')
+  const [status, pullUp, stall, sinkRate] = root.querySelectorAll<HTMLElement>('.alerts span')
+  const [ias,alt,vertical,gLoad,fuel,heading] = root.querySelectorAll('output')
   const panel = root.querySelector('details')!
   const buttons = panel.querySelectorAll('button')
   const slider = root.querySelector('input')!
   const percent = root.querySelector('.thrust span')!
   const compact = matchMedia('(any-pointer: coarse), (max-width: 1100px), (max-height: 600px)')
-  panel.open = !compact.matches
-  compact.onchange = () => { panel.open = !compact.matches }
+  const count = panel.querySelector('summary span')!
+  const tags = panel.querySelectorAll('.drawer span')
 
   const keys = new Set<string>()
   const pointers = new Map<number, string>()
@@ -147,11 +151,23 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
     reset()
     toggle(false)
   }
+  const selector = root.querySelector('select')!
+  selector.value = aircraft().model
+  selector.onchange = ()=>{
+    const model = models[selector.selectedIndex]
+    if (!model || model===aircraft().model) return
+    panel.open = false
+    mode = 0
+    cameraLabel()
+    reset(model)
+    toggle(paused)
+    selector.blur()
+  }
   pause.onclick = () => toggle(!paused)
   root.querySelector<HTMLButtonElement>('#reset')!.onclick = restart
   window.addEventListener('blur',()=>{ if (!paused) toggle(true) })
   window.addEventListener('keydown',e=>{
-    if (e.altKey || e.metaKey || e.ctrlKey || e.repeat) return
+    if (e.target===selector || e.altKey || e.metaKey || e.ctrlKey || e.repeat) return
     sound.unlock()
     shortcuts.get(e.code)?.click()
     if (e.code === 'KeyM') mute.click()
@@ -221,28 +237,22 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
     const warning = plane.crashed ? 'Impact · Reset' : !plane.fuel ? 'Fuel empty' :
       plane.active.has('Engine Fire') ? 'Engine Fire' : plane.hydraulic<.99 ? `HYD ${Math.round(plane.hydraulic*100)}%` :
       Array.from(plane.active).at(-1)
-    display(status, warning ?? 'Pacific Island')
-    status.parentElement!.classList.toggle('warning', Boolean(warning))
+    status.hidden = !warning
+    display(status, warning ?? '')
     const degrees = (Math.round(bearing)+360)%360
     display(heading,String(degrees).padStart(3,'0')+'°')
-    bearings.forEach((mark,i)=>{
-      const angle = (Math.floor(degrees/15)*15+(i-4)*15+360)%360
-      display(mark,angle%90 ? String(angle) : 'NESW'[angle/90])
-    })
-    tape.style.transform = `translateX(${-(degrees%15)*3}px)`
-    const knots = Math.round(speed*1.944), feet = Math.round(core.position.y*3.281)
-    display(values[0],String(knots))
-    display(values[1],String(feet))
-    display(values[2],plane.gForce.toFixed(1))
-    const levels = [knots/260,feet/2000,Math.abs(plane.gForce)/5]
-    arcs.forEach((arc,i)=>arc.style.strokeDashoffset = String(100-Math.round(Math.min(1,Math.max(0,levels[i]))*100)))
+    display(ias,String(Math.round(speed*1.944)))
+    display(alt,String(Math.round(core.position.y*3.281)))
+    const fpm = Math.round(core.velocity.y*60*3.281)
+    display(vertical,(fpm>0 ? '+' : '')+fpm)
+    display(gLoad,plane.gForce.toFixed(1))
     gear.disabled = plane.gearBroken || plane.crashed
     gear.classList.toggle('down',plane.gear===1)
     display(gearState,plane.gearBroken ? 'LOST' : plane.gearMoving ? 'MOV' : plane.gear ? 'DOWN' : 'UP')
     const leak = plane.leftLeak || plane.rightLeak
-    fuel.value = Math.ceil(plane.fuel*10)/10
-    display(fuelText,(leak ? 'LEAK ' : '')+fuel.value+'%')
-    fuel.parentElement!.classList.toggle('low',leak || fuel.value<=15)
+    display(fuel,String(Math.ceil(plane.fuel*10)/10)+'%')
+    fuel.classList.toggle('low',leak || plane.fuel<=15)
+    fuel.parentElement!.classList.toggle('leak',leak)
     indicator(flaps,!!plane.flapTarget,plane.crashed,plane.flapTarget+'°')
     indicator(brake,plane.airbrake,plane.crashed,plane.airbrake ? (plane.onGround ? 'BRK' : 'ON') : 'OFF')
     indicator(dump,plane.dumping,plane.crashed || !plane.fuel)
@@ -255,11 +265,20 @@ export function flightHud(reset: () => void, aircraft: () => ReturnType<typeof c
     slider.value = String(Math.round(plane.thrust * 100))
     display(percent, slider.value + '%')
     slider.style.setProperty('--power',slider.value+'%')
+    display(count,'['+plane.active.size+']')
+    panel.classList.toggle('fault',plane.active.size>0)
     buttons.forEach((button,i) => {
       const disabled = !plane.canTrigger(failures[i])
       if (button.disabled !== disabled) button.disabled = disabled
-      button.classList.toggle('active', plane.active.has(failures[i]))
+      const active = plane.active.has(failures[i])
+      button.classList.toggle('active', active)
+      display(tags[i],active ? 'FAIL' : 'OK')
     })
   }
-  return { controls,update,restart,get paused(){ return paused } }
+  return {
+    controls,update,restart,
+    get paused(){ return paused },
+    get cameraMode(){ return cameraModes[mode] },
+    get timeScale(){ return timeScale },
+  }
 }
